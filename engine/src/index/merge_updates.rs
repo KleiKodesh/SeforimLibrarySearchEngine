@@ -34,7 +34,7 @@
 //! a plain merge already running is waited for, it cannot be interrupted).
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -82,8 +82,33 @@ pub(crate) fn remove_pending(dir: &Path) {
 
 struct Running {
     cancel: CancelToken,
-    done: Arc<AtomicBool>,
+    done: Arc<Done>,
     handle: JoinHandle<()>,
+}
+
+/// Set (and signalled) by a merge thread when its run ended.
+#[derive(Default)]
+struct Done {
+    ended: Mutex<bool>,
+    signal: std::sync::Condvar,
+}
+
+impl Done {
+    fn set(&self) {
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.signal.notify_all();
+    }
+
+    fn is_set(&self) -> bool {
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wait(&self) {
+        let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        while !*ended {
+            ended = self.signal.wait(ended).unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 /// The background merge of one index DIRECTORY, shared by every
@@ -99,9 +124,11 @@ pub(crate) fn scheduler_for(dir: &Path) -> Arc<Scheduler> {
     let map = all.get_or_insert_with(HashMap::new);
     map.retain(|_, w| w.strong_count() > 0);
     if let Some(s) = map.get(&key).and_then(Weak::upgrade) {
+        s.handles.fetch_add(1, Ordering::AcqRel);
         return s;
     }
     let s = Arc::new(Scheduler::default());
+    s.handles.fetch_add(1, Ordering::AcqRel);
     map.insert(key, Arc::downgrade(&s));
     s
 }
@@ -110,6 +137,9 @@ pub(crate) fn scheduler_for(dir: &Path) -> Arc<Scheduler> {
 #[derive(Default)]
 pub(crate) struct Scheduler {
     running: Mutex<Option<Running>>,
+    /// The open [`LineIndex`] handles on the directory (each counted once by
+    /// [`scheduler_for`], released by [`Self::release_handle`]).
+    handles: std::sync::atomic::AtomicUsize,
     /// The last finished run's error (None = ok or none ran).
     last_error: Arc<Mutex<Option<String>>>,
 }
@@ -124,25 +154,37 @@ impl Scheduler {
         }
     }
 
-    /// Cancels without waiting (the index is being dropped).
-    pub(crate) fn cancel_detached(&self) {
+    /// A handle on the directory was dropped: the LAST one cancels a
+    /// running merge without waiting for it (issue #55 item 82: a merge
+    /// keeps running while any handle on its directory is open).
+    pub(crate) fn release_handle(&self) {
+        if self.handles.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
+        }
         if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r.cancel.cancel();
         }
     }
 
-    fn is_running(&self) -> bool {
-        self.running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|r| !r.done.load(Ordering::Acquire))
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| !r.done.is_set())
     }
 
+    /// Waits for a running merge to end and returns the last run's error.
+    /// The merge stays registered while it is waited for (issue #55 item
+    /// 83): other threads still see it running, and [`Self::stop`] or a
+    /// writer's open still stop it.
     fn wait(&self) -> Option<String> {
-        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(r) = running {
-            let _ = r.handle.join();
+        let done = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.done.clone());
+        if let Some(done) = done {
+            done.wait();
+            // the ended run's thread is joined by whoever takes it first
+            let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+            if running.as_ref().is_some_and(|r| Arc::ptr_eq(&r.done, &done)) {
+                let r = running.take().expect("checked above");
+                drop(running);
+                let _ = r.handle.join();
+            }
         }
         self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -153,7 +195,7 @@ impl Scheduler {
     fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>, lock: UpdateLock, warning: Option<String>) -> Result<()> {
         let keep = self.clone();
         let cancel = CancelToken::new();
-        let done = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(Done::default());
         let last_error = self.last_error.clone();
         *last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (c, d) = (cancel.clone(), done.clone());
@@ -172,7 +214,7 @@ impl Scheduler {
                 }
                 // the update lock goes before the merge counts as done
                 drop(lock);
-                d.store(true, Ordering::Release);
+                d.set();
                 // keeps the scheduler (and so the per-directory entry) alive while it runs
                 drop(keep);
             })?;
@@ -202,8 +244,12 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
             } else {
                 drop(writer);
             }
+            // a stop asked during the merge ends the run here: the sidecar
+            // is left to the repair (issue #55 item 90; the record stays,
+            // the next open finds one segment and removes it)
+            CancelToken::check(Some(cancel))?;
             if parts.num_segments()? == 1 {
-                parts.build_fm_sidecar()?;
+                parts.build_fm_sidecar(Some(cancel))?;
             }
         }
     }
@@ -279,7 +325,11 @@ impl LineIndex {
         if !pending && self.index.searchable_segment_ids()?.len() <= 1 {
             return Ok(false);
         }
-        self.bg.stop();
+        // a merge this process already runs on the directory (started
+        // through another handle) goes on undisturbed (issue #55 item 81)
+        if self.bg.is_running() {
+            return Ok(false);
+        }
         let Some(lock) = update::try_take(&self.dir, Phase::Merging)? else { return Ok(false) };
         self.start_locked(None, lock)
     }

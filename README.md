@@ -37,7 +37,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ Kitvei HaKodesh builds Otzaria's index format (identical documents), and each program's builder waits for the other's on a shared index folder; it updates changed books as Otzaria does (per-book update)
 - ✅ The old semantic code left this repository
 - ✅ Index lifecycle options Otzaria asked for (issue #50): open without automatic merges, a writer close that waits for its merges, a search thread limit, an exported index format number
-- ⬜ A versioned release with every target (Windows, Linux, macOS, Android, iOS) and the Windows PDBs
+- ✅ A versioned release with every target (Windows, Linux, macOS, Android, iOS) and the Windows PDBs (v0.3.0)
 - ✅ Lines built of parts (opt-in per schema): a line and its notes as one document for all / most words, exclusion and counts
 - ⬜ Otzaria runs on this engine: call map, gaps and phases in [ROADMAP-OTZARIA.md](ROADMAP-OTZARIA.md)
 

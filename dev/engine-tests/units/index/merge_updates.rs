@@ -158,8 +158,10 @@ fn interrupted_merge_restarts_on_open() {
     let index = LineIndex::open(dir.path()).unwrap();
     assert!(index.background_merge_pending());
     assert_eq!(index.searcher().segment_readers().len(), 2);
-    // what open does outside unit tests
-    assert!(index.resume_background_merge().unwrap());
+    // the open restarted it; a resume while it runs leaves it alone (issue #55 item 81)
+    let running = index.background_merge_running();
+    let resumed = index.resume_background_merge().unwrap();
+    assert!(running || resumed || !index.background_merge_pending());
     index.wait_background_merge().unwrap();
     assert!(!index.background_merge_pending());
     let got: Vec<(u64, u64)> = positions(&index).iter().map(|&(p, b, _)| (p, b)).collect();

@@ -354,3 +354,112 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
     // the first part ends after the phrase: nothing from the note
     assert!(!matches!(complete("\u{05D0}\u{05D1} \u{05D2}\u{05D3} "), CompletionStep::Found { .. }));
 }
+
+/// Items 101, 105: a sidecar with a cycle in its wavelet tree, a broken C
+/// table or a child count that does not add up is an Err at open (never an
+/// endless recursion or a panic); a damaged rank block or row id passes the
+/// open but fails `verify`, so a build replaces it.
+#[test]
+fn a_corrupt_fm_sidecar_is_an_error_never_a_panic() {
+    let good = seforim_engine::index::fm_index::build(["אב", "בג", "גד", "דה", "אגד"].iter().copied()).unwrap();
+    let fm = FmIndex::open(Box::new(good.clone())).unwrap();
+    fm.verify().unwrap();
+    let u32_at = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let sigma = u32_at(&good, 8) as usize;
+    let nodes = u32_at(&good, 16) as usize;
+    let chars = if u32_at(&good, 32) & 2 != 0 { 4 } else { 2 };
+    let c_at = 40 + chars * sigma;
+    let nodes_at = c_at + 4 * (sigma + 1);
+    let open = |b: Vec<u8>| FmIndex::open(Box::new(b)).map(|_| ());
+    // a cycle: the root's left child is the root itself
+    let mut cyclic = good.clone();
+    let root = nodes_at + 24 * (nodes - 1);
+    cyclic[root..root + 4].copy_from_slice(&((nodes - 1) as i32).to_le_bytes());
+    assert!(open(cyclic).is_err());
+    // the C table out of order
+    let mut c_table = good.clone();
+    c_table[c_at + 4..c_at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(open(c_table).is_err());
+    // a node's bit count that its parent does not send it
+    let mut count = good.clone();
+    let first = nodes_at + 8;
+    let n = u32_at(&count, first);
+    count[first..first + 4].copy_from_slice(&(n + 1).to_le_bytes());
+    assert!(open(count).is_err());
+    // a rank block's running count changed: opens, fails verify
+    let bitvectors = nodes_at + 24 * nodes;
+    let mut rank = good.clone();
+    let first_block_after = bitvectors + 64; // the second block of the first node, or the next node's first
+    rank[first_block_after] ^= 0x55;
+    if let Ok(fm) = FmIndex::open(Box::new(rank)) {
+        assert!(fm.verify().is_err());
+    }
+}
+
+/// Item 92: book deletes asked one after another are one delete, with the
+/// same effect: every line of those books goes, a line added after them stays.
+#[test]
+fn book_deletes_together_keep_the_lines_added_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lines: Vec<LineDoc> = (1..=6).map(|i| line(i, "שורה")).collect();
+    for (i, l) in lines.iter_mut().enumerate() {
+        l.book_id = 10 + i as u64 % 3;
+    }
+    let index = build(dir.path(), false, &lines);
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete_book(10).unwrap();
+    w.delete_book(11).unwrap();
+    let mut again = line(7, "שורה");
+    again.book_id = 10;
+    w.add(&again).unwrap();
+    w.delete_book(12).unwrap();
+    w.commit(None).unwrap();
+    assert_eq!(all_ids(&index), [7]);
+}
+
+/// Item 95: `terms` with a limit over several segments gives the first terms
+/// of the unlimited answer, with the same counts.
+#[test]
+fn doc_terms_with_a_limit_over_segments() {
+    use seforim_engine::index::documents::DocIndex;
+    use seforim_engine::index::schema::SchemaSpec;
+    let spec = r#"{"fields":[{"name":"id","type":"u64","indexed":true,"fast":true},
+        {"name":"tags","type":"text","indexed":true}],"roles":{"key":"id"}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+    {
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        for (i, tags) in ["aa ab ac", "ab ad", "aa ae af", "ag ab"].iter().enumerate() {
+            w.add(&serde_json::json!({"id": i as u64 + 1, "tags": tags})).unwrap();
+            w.commit(None).unwrap(); // one segment each
+        }
+    }
+    index.reload().unwrap();
+    let all = index.terms("tags", "a", 0).unwrap();
+    for limit in 1..=all.len() + 1 {
+        assert_eq!(index.terms("tags", "a", limit).unwrap(), all[..limit.min(all.len())]);
+    }
+}
+
+/// Items 81, 82: a second handle on a directory leaves the background merge
+/// started through the first alone, at open and when it is dropped.
+#[test]
+fn a_second_handle_leaves_the_merge_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), false, &[line(1, "שורה"), line(2, "שורה")]);
+    {
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&line(3, "שורה")).unwrap();
+        w.commit(None).unwrap();
+    }
+    assert!(index.start_background_merge(None).unwrap());
+    let other = LineIndex::open(dir.path()).unwrap();
+    drop(other);
+    let read_only = LineIndex::open_read_only(dir.path()).unwrap();
+    drop(read_only);
+    index.wait_background_merge().unwrap();
+    assert!(!index.background_merge_pending());
+    index.reload().unwrap();
+    assert_eq!(index.searcher().segment_readers().len(), 1);
+    assert_eq!(all_ids(&index), [1, 2, 3]);
+}

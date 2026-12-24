@@ -1030,13 +1030,18 @@ impl DocIndex {
         for segment in searcher.segment_readers() {
             let index = segment.inverted_index(field)?;
             let mut stream = index.terms().range().ge(prefix.as_bytes()).into_stream()?;
+            let mut read = 0usize;
             while stream.advance() {
                 if !stream.key().starts_with(prefix.as_bytes()) {
                     break;
                 }
                 *all.entry(stream.key().to_vec()).or_default() += u64::from(stream.value().doc_freq);
-                // one segment's own first `limit` terms are enough for the merged first `limit`
-                if limit != 0 && all.len() > limit && searcher.segment_readers().len() == 1 {
+                read += 1;
+                // each segment's own first `limit` terms are enough for the
+                // merged first `limit` and their sums (issue #55 item 95): a
+                // term among the merged first `limit` has fewer than `limit`
+                // smaller terms in any segment
+                if limit != 0 && read >= limit {
                     break;
                 }
             }
@@ -1359,7 +1364,11 @@ impl DocWriter {
     }
 
     /// Commits, with an optional payload stored atomically with the commit,
-    /// and shows the commit to new searches.
+    /// and shows the commit to new searches. Ok means the commit is durable;
+    /// an error means nothing was committed (issue #55 item 94). If the
+    /// reload after the commit fails, the commit still returns Ok and
+    /// searches keep the previous snapshot until the next
+    /// [`DocIndex::reload`] / [`DocIndex::reload_if_changed`].
     pub fn commit(&mut self, payload: Option<&str>) -> Result<()> {
         let mut prepared = self.writer.prepare_commit()?;
         if let Some(p) = payload {
@@ -1368,7 +1377,8 @@ impl DocWriter {
         prepared.commit()?;
         // the replace is in this commit
         self.replacing.0 = None;
-        self.index.reload()
+        let _ = self.index.reload();
+        Ok(())
     }
 
     /// Drops everything queued since the last commit. The writer keeps its

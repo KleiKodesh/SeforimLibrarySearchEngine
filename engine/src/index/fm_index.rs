@@ -597,6 +597,81 @@ pub struct FmIndex {
     path_nodes: Vec<Vec<usize>>,
     path_bits: Vec<Vec<bool>>,
     rowids_offset: u64,
+    node_count: Vec<u64>, // bits in each node's bitvector
+}
+
+/// The wavelet tree of a sidecar being opened (issue #55 item 101): a tree
+/// (every node reached once from the root, so no cycle), every symbol a leaf
+/// once, the root counting the whole text, and each child counting the bits
+/// its parent sends it (a leaf: its symbol's count in the C table). A corrupt
+/// file is an Err here, never endless recursion or a read past the file.
+fn check_tree(
+    bytes: &[u8],
+    left: &[i32],
+    right: &[i32],
+    node_offset: &[u64],
+    node_count: &[u64],
+    c: &[u32],
+    text_length: usize,
+) -> Result<(), FmBuildError> {
+    let corrupt = || FmBuildError("corrupt wavelet tree".into());
+    let nodes = left.len();
+    let sigma = c.len() - 1;
+    // the ones of node `n`'s whole bitvector: its last rank block
+    let ones = |n: usize| -> u64 {
+        let count = node_count[n] as usize;
+        let block = count / RANK_BLOCK_DATA_BITS;
+        let at = (node_offset[n] + (block * RANK_BLOCK_BYTES) as u64) as usize;
+        let mut total = u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()));
+        let within = count - block * RANK_BLOCK_DATA_BITS;
+        for k in 0..within.div_ceil(64) {
+            let o = at + 4 + k * 8;
+            let mut word = [0u8; 8];
+            let avail = bytes.len().saturating_sub(o).min(8);
+            word[..avail].copy_from_slice(&bytes[o..o + avail]);
+            let mut w = u64::from_le_bytes(word);
+            let bits = (within - k * 64).min(64);
+            if bits < 64 {
+                w &= (1u64 << bits) - 1;
+            }
+            total += u64::from(w.count_ones());
+        }
+        total
+    };
+    let mut node_seen = vec![false; nodes];
+    let mut leaf_seen = vec![false; sigma];
+    let root = nodes - 1;
+    if node_count[root] != text_length as u64 {
+        return Err(corrupt());
+    }
+    node_seen[root] = true;
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let one = ones(n);
+        if one > node_count[n] {
+            return Err(corrupt());
+        }
+        for (child, want) in [(left[n], node_count[n] - one), (right[n], one)] {
+            if child < 0 {
+                let sym = (-child - 1) as usize;
+                if leaf_seen[sym] || u64::from(c[sym + 1] - c[sym]) != want {
+                    return Err(corrupt());
+                }
+                leaf_seen[sym] = true;
+            } else {
+                let child = child as usize;
+                if node_seen[child] || node_count[child] != want {
+                    return Err(corrupt());
+                }
+                node_seen[child] = true;
+                stack.push(child);
+            }
+        }
+    }
+    if node_seen.contains(&false) || leaf_seen.contains(&false) {
+        return Err(corrupt());
+    }
+    Ok(())
 }
 
 impl FmIndex {
@@ -662,17 +737,26 @@ impl FmIndex {
             pos += 4;
         }
         let bitvectors_start = pos as u64 + (internal_nodes * NODE_BYTES) as u64;
+        // the C table: ascending, from 0 to the text length
+        if c[0] != 0 || c[sigma] as usize != text_length || c.windows(2).any(|w| w[0] > w[1]) {
+            return Err(FmBuildError("corrupt C table".into()));
+        }
         let mut left = Vec::with_capacity(internal_nodes);
         let mut right = Vec::with_capacity(internal_nodes);
         let mut node_offset = Vec::with_capacity(internal_nodes);
+        let mut node_count = Vec::with_capacity(internal_nodes);
         for _ in 0..internal_nodes {
             left.push(u32_at(pos) as i32);
             right.push(u32_at(pos + 4) as i32);
+            let count = u32_at(pos + 8) as u64;
             let offset = u64_at(pos + 16);
-            if offset >= bitvector_bytes {
+            // the node's rank blocks lie inside the bitvector section
+            let size = (count / RANK_BLOCK_DATA_BITS as u64 + 1) * RANK_BLOCK_BYTES as u64;
+            if offset.checked_add(size).is_none_or(|end| end > bitvector_bytes) {
                 return Err(FmBuildError("corrupt node table".into()));
             }
             node_offset.push(bitvectors_start + offset);
+            node_count.push(count);
             pos += NODE_BYTES;
         }
         if left
@@ -682,6 +766,7 @@ impl FmIndex {
         {
             return Err(FmBuildError("corrupt node table".into()));
         }
+        check_tree(bytes, &left, &right, &node_offset, &node_count, &c, text_length)?;
         let tree = HuffmanTree::from_parts(left, right, sigma);
         let rowids_offset = bitvectors_start + bitvector_bytes;
         let packed_bytes = (text_length as u64 * rowid_bits as u64 + 7) / 8;
@@ -699,8 +784,40 @@ impl FmIndex {
             path_nodes: tree.path_nodes,
             path_bits: tree.path_bits,
             rowids_offset,
+            node_count,
             data,
         })
+    }
+
+    /// Reads the whole file once and checks what [`Self::open`] does not
+    /// (issue #55 item 105): every rank block's running count of ones, and
+    /// every row's id within the term count. A sidecar build keeps an existing
+    /// file only when this passes. O(file size).
+    pub fn verify(&self) -> Result<(), FmBuildError> {
+        for (node, &count) in self.node_count.iter().enumerate() {
+            let blocks = count / RANK_BLOCK_DATA_BITS as u64 + 1;
+            let mut ones = 0u64;
+            for b in 0..blocks {
+                let at = self.node_offset[node] + b * RANK_BLOCK_BYTES as u64;
+                if u64::from(self.u32_at(at)) != ones {
+                    return Err(FmBuildError("corrupt rank blocks".into()));
+                }
+                let start = b * RANK_BLOCK_DATA_BITS as u64;
+                let bits = (count - start).min(RANK_BLOCK_DATA_BITS as u64) as usize;
+                for k in 0..bits.div_ceil(64) {
+                    let mut w = self.u64_at(at + 4 + (k * 8) as u64);
+                    let left = (bits - k * 64).min(64);
+                    if left < 64 {
+                        w &= (1u64 << left) - 1;
+                    }
+                    ones += u64::from(w.count_ones());
+                }
+            }
+        }
+        if (0..self.text_length).any(|row| self.rowid_at_row(row) > self.term_count) {
+            return Err(FmBuildError("corrupt row ids".into()));
+        }
+        Ok(())
     }
 
     /// The code of `ch`; 0 when it is not in the alphabet.
@@ -873,12 +990,14 @@ pub fn text_form(term: &str) -> String {
         .collect()
 }
 
-/// True when `path` holds a sidecar built over `num_terms` terms.
+/// True when `path` holds a sound sidecar built over `num_terms` terms: it
+/// opens, has that term count and passes [`FmIndex::verify`] (a damaged file
+/// is rebuilt, issue #55 item 105).
 fn sidecar_matches(path: &Path, num_terms: usize) -> bool {
     let Ok(file) = std::fs::File::open(path) else { return false };
     // SAFETY: see `FmCache::get`.
     let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else { return false };
-    FmIndex::open(Box::new(map)).is_ok_and(|fm| fm.term_count() as usize == num_terms)
+    FmIndex::open(Box::new(map)).is_ok_and(|fm| fm.term_count() as usize == num_terms && fm.verify().is_ok())
 }
 
 /// Builds the sidecar for `index`'s single segment and removes stale ones.
@@ -1529,13 +1648,15 @@ impl FmCache {
         state.loading = Some(id);
         drop(state);
         let flight = Flight { cache: self, id };
-        let result = self.open(&path, segment, text);
+        let (result, bad_file) = self.open(&path, segment, text);
         let cached = match &result {
             FmLookup::Ready(fm) => Some(Cached::Ready(fm.clone())),
-            FmLookup::Unusable(reason) => file_identity(&path)
+            // only a bad FILE is remembered as bad; a passing I/O error is
+            // asked again by the next search (issue #55 item 106)
+            FmLookup::Unusable(reason) if bad_file => file_identity(&path)
                 .ok()
                 .map(|identity| Cached::Unusable { identity, reason: reason.clone() }),
-            FmLookup::Missing => None,
+            FmLookup::Unusable(_) | FmLookup::Missing => None,
         };
         let mut state = self.state();
         if state.generation == generation {
@@ -1546,36 +1667,41 @@ impl FmCache {
         result
     }
 
-    /// Opens and checks the sidecar file of `segment`.
-    fn open(&self, path: &Path, segment: &tantivy::SegmentReader, text: Field) -> FmLookup {
+    /// Opens and checks the sidecar file of `segment`. The flag: an
+    /// `Unusable` answer is the file's own fault (its content), not an I/O
+    /// error that may pass.
+    fn open(&self, path: &Path, segment: &tantivy::SegmentReader, text: Field) -> (FmLookup, bool) {
         self.opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FmLookup::Missing,
-            Err(e) => return FmLookup::Unusable(format!("cannot open {}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (FmLookup::Missing, false),
+            Err(e) => return (FmLookup::Unusable(format!("cannot open {}: {e}", path.display())), false),
         };
         // SAFETY: the file is only ever replaced through rename of a new file;
         // an open mapping keeps the old inode alive.
         let map = match unsafe { memmap2::Mmap::map(&file) } {
             Ok(map) => map,
-            Err(e) => return FmLookup::Unusable(format!("cannot map {}: {e}", path.display())),
+            Err(e) => return (FmLookup::Unusable(format!("cannot map {}: {e}", path.display())), false),
         };
         let fm = match FmIndex::open(Box::new(map)) {
             Ok(fm) => fm,
-            Err(e) => return FmLookup::Unusable(format!("{}: {e}", path.display())),
+            Err(e) => return (FmLookup::Unusable(format!("{}: {e}", path.display())), true),
         };
         let num_terms = match segment.inverted_index(text) {
             Ok(inverted) => inverted.terms().num_terms(),
-            Err(e) => return FmLookup::Unusable(format!("dictionary: {e}")),
+            Err(e) => return (FmLookup::Unusable(format!("dictionary: {e}")), false),
         };
         if fm.term_count() as usize != num_terms {
-            return FmLookup::Unusable(format!(
-                "{}: built over {} terms, the dictionary has {num_terms}",
-                path.display(),
-                fm.term_count()
-            ));
+            return (
+                FmLookup::Unusable(format!(
+                    "{}: built over {} terms, the dictionary has {num_terms}",
+                    path.display(),
+                    fm.term_count()
+                )),
+                true,
+            );
         }
-        FmLookup::Ready(Arc::new(fm))
+        (FmLookup::Ready(Arc::new(fm)), true)
     }
 }
 

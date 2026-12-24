@@ -210,6 +210,11 @@ fn refusals_and_cancellation() {
         .unwrap_err();
     assert!(bad_k.to_string().contains("k must be"), "{bad_k}");
     assert!(serde_json::from_value::<HybridSearchRequest>(json!({"bogus": 1})).is_err());
+    // a line regex's candidates are not hits: never the full-text side (issue #55 item 116)
+    let regex = index
+        .hybrid_search(&request(json!({"full_text": {"line_regex": "שמע"}})), None, None)
+        .unwrap_err();
+    assert!(regex.to_string().contains("line regex"), "{regex}");
     let token = CancelToken::new();
     token.cancel();
     assert!(matches!(

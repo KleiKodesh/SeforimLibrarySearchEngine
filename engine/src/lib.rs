@@ -49,7 +49,7 @@ extern crate self as seforim_engine;
 pub use index::fm_index::FmIndex;
 pub use index::fm_index::file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use index::lines::{
-    ExtraKind, ExtraValue, IndexOptions, IndexRules, LineDoc, LineIndex, LineWriter,
+    ExtraKind, ExtraValue, IndexOptions, IndexRules, LineDoc, LineIndex, LineRef, LineWriter,
     OpenFlags, Sources, WriterState, INDEX_FORMAT, LINE_FLAG_NO_CROSS,
 };
 pub use index::sort::{ResortProgressFn, ResortStage};

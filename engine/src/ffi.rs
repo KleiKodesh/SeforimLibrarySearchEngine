@@ -418,22 +418,33 @@ pub unsafe extern "C" fn se_docs_matches_blobs(
 ) -> i32 {
     guard(-1, || {
         let m = matches.as_ref().ok_or("null matches")?;
-        let (c, l, b): (Vec<u32>, Vec<u32>, Vec<u8>) = match column(m, column_index)? {
+        // written straight into the host's buffers, sized by
+        // se_docs_matches_column_size (issue #55 item 114)
+        unsafe fn write<V: AsRef<[u8]>>(v: &[Vec<V>], counts: *mut u32, lengths: *mut u32, bytes: *mut u8) -> Result<(), String> {
+            let values = v.iter().map(Vec::len).sum::<usize>();
+            let total = v.iter().flatten().map(|x| x.as_ref().len()).sum::<usize>();
+            let need = |n: usize, p: bool| if n > 0 && p { Err("null output buffer".to_string()) } else { Ok(()) };
+            need(v.len(), counts.is_null())?;
+            need(values, lengths.is_null())?;
+            need(total, bytes.is_null())?;
+            let (mut j, mut at) = (0usize, 0usize);
+            for (i, match_values) in v.iter().enumerate() {
+                *counts.add(i) = match_values.len() as u32;
+                for x in match_values {
+                    let x = x.as_ref();
+                    *lengths.add(j) = x.len() as u32;
+                    std::ptr::copy_nonoverlapping(x.as_ptr(), bytes.add(at), x.len());
+                    j += 1;
+                    at += x.len();
+                }
+            }
+            Ok(())
+        }
+        match column(m, column_index)? {
             ColumnValues::Numbers(_) => return Err(format!("column {column_index} is numeric")),
-            ColumnValues::Strings(v) => (
-                v.iter().map(|x| x.len() as u32).collect(),
-                v.iter().flatten().map(|s| s.len() as u32).collect(),
-                v.iter().flatten().flat_map(|s| s.as_bytes().iter().copied()).collect(),
-            ),
-            ColumnValues::Bytes(v) => (
-                v.iter().map(|x| x.len() as u32).collect(),
-                v.iter().flatten().map(|s| s.len() as u32).collect(),
-                v.iter().flatten().flatten().copied().collect(),
-            ),
-        };
-        copy(&c, counts)?;
-        copy(&l, lengths)?;
-        copy(&b, bytes)?;
+            ColumnValues::Strings(v) => write(v, counts, lengths, bytes)?,
+            ColumnValues::Bytes(v) => write(v, counts, lengths, bytes)?,
+        }
         Ok(0)
     })
 }
@@ -2430,7 +2441,7 @@ use std::path::PathBuf;
 use std::ptr;
 
 use seforim_engine::{
-    CancelToken, ExtraKind, ExtraValue, CompletionOptions, CompletionSession, HitLines, LineDoc, LineIndex, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
+    CancelToken, ExtraKind, ExtraValue, CompletionOptions, CompletionSession, HitLines, LineDoc, LineIndex, LineRef, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
 };
 
 thread_local! {
@@ -2706,7 +2717,14 @@ pub fn out_value<T: serde::Serialize + ?Sized>(v: &T) -> Result<*mut c_char, Str
         blob[..8].copy_from_slice(&n.to_le_bytes());
         Ok(Box::into_raw(blob.into_boxed_slice()) as *mut u8 as *mut c_char)
     } else {
-        Ok(out_string(serde_json::to_string(v).map_err(err)?))
+        // serde_json escapes every control char (NUL as \u0000): the text
+        // holds no NUL, so it is terminated in place, with no copy or scan
+        // (issue #55 item 109)
+        let mut text = serde_json::to_vec(v).map_err(err)?;
+        debug_assert!(!text.contains(&0));
+        text.push(0);
+        // SAFETY: one NUL, at the end (see above)
+        Ok(unsafe { CString::from_vec_with_nul_unchecked(text) }.into_raw())
     }
 }
 
@@ -2779,6 +2797,13 @@ enum SearchInput {
 /// # Safety
 /// `ptr` valid for `len` bytes.
 unsafe fn search_input(ptr: *const u8, len: usize) -> Result<SearchInput, String> {
+    // the hosts send the SearchOptions form: one read when it has words
+    // (issue #55 item 108); only a request with no words is probed for
+    // "terms" and, without it, read as the low-level form
+    let options: Option<SearchOptions> = in_value(ptr, len).ok();
+    if let Some(options) = options.filter(|o| !o.terms.is_empty()) {
+        return Ok(SearchInput::Options(options));
+    }
     let probe: QueryProbe = in_value(ptr, len)?;
     Ok(if probe.terms { SearchInput::Options(in_value(ptr, len)?) } else { SearchInput::Request(in_value(ptr, len)?) })
 }
@@ -3402,16 +3427,16 @@ pub unsafe extern "C" fn se_writer_add(
 ) -> i32 {
     guard(-1, || {
         let writer = writer.as_mut().ok_or("null writer")?;
-        let doc = LineDoc {
+        let doc = LineRef {
             line_id: check_id("line_id", line_id)?,
             position: check_id("position", position)?,
             book_id: check_id("book_id", book_id)?,
-            text: str_arg(text, text_len)?.to_string(),
+            text: str_arg(text, text_len)?,
             scope_key: None,
             no_cross: false,
-            extra: Vec::new(),
+            extra: &[],
         };
-        writer.add(&doc).map_err(err)?;
+        writer.add_ref(&doc).map_err(err)?;
         Ok(0)
     })
 }
@@ -3446,20 +3471,20 @@ pub unsafe extern "C" fn se_writer_add_line(
 ) -> i32 {
     guard(-1, || {
         let writer = writer.as_mut().ok_or("null writer")?;
-        let doc = LineDoc {
+        let doc = LineRef {
             line_id: check_id("line_id", line_id)?,
             position: check_id("position", position)?,
             book_id: check_id("book_id", book_id)?,
-            text: str_arg(text, text_len)?.to_string(),
+            text: str_arg(text, text_len)?,
             scope_key: if flags & SE_LINE_HAS_SCOPE_KEY != 0 {
                 Some(check_id("scope_key", scope_key)?)
             } else {
                 None
             },
             no_cross: flags & SE_LINE_NO_CROSS != 0,
-            extra: Vec::new(),
+            extra: &[],
         };
-        writer.add(&doc).map_err(err)?;
+        writer.add_ref(&doc).map_err(err)?;
         Ok(0)
     })
 }
@@ -3534,20 +3559,20 @@ pub unsafe extern "C" fn se_writer_add_lines(
                 .ok_or_else(|| fail("text runs past texts_len".into()))?;
             let text = std::str::from_utf8(&texts[at..end]).map_err(|_| fail("text is not valid UTF-8".into()))?;
             at = end;
-            let doc = LineDoc {
+            let doc = LineRef {
                 line_id: check_id("line_id", r.line_id).map_err(fail)?,
                 position: check_id("position", r.position).map_err(fail)?,
                 book_id: check_id("book_id", r.book_id).map_err(fail)?,
-                text: text.to_string(),
+                text,
                 scope_key: if r.flags & SE_LINE_HAS_SCOPE_KEY != 0 {
                     Some(check_id("scope_key", r.scope_key).map_err(fail)?)
                 } else {
                     None
                 },
                 no_cross: r.flags & SE_LINE_NO_CROSS != 0,
-                extra: Vec::new(),
+                extra: &[],
             };
-            writer.add(&doc).map_err(|e| fail(err(e)))?;
+            writer.add_ref(&doc).map_err(|e| fail(err(e)))?;
         }
         Ok(count as i64)
     })
@@ -4173,6 +4198,29 @@ pub unsafe extern "C" fn se_search_copy_windows(
 /// score, word_distance, window_word_count, start, end, flags, mark_count.
 pub const SNIPPET_HEADER_U32: usize = 7;
 
+/// The packed output of the locate calls (issue #55 item 115: one copy of the
+/// loop): per snippet `[0]` (no pass), `[1, snippet...]`, or with `pairs`
+/// `[2, break, snippet...]` for a cross-line one (`break_at`).
+fn pack_snippets(located: Vec<Option<Snippet>>, pairs: bool, count: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(count * 16);
+    for snippet in located {
+        match snippet {
+            Some(s) => {
+                match s.break_at.filter(|_| pairs) {
+                    Some(at) => {
+                        out.push(2);
+                        out.push(at as u32);
+                    }
+                    None => out.push(1),
+                }
+                write_snippet(&s, &mut out);
+            }
+            None => out.push(0),
+        }
+    }
+    out
+}
+
 fn write_snippet(s: &Snippet, out: &mut Vec<u32>) {
     out.push(s.score.min(u32::MAX as usize) as u32);
     out.push(s.word_distance.min(u32::MAX as usize) as u32);
@@ -4281,16 +4329,7 @@ pub unsafe extern "C" fn se_search_locate_batch(
         let t1 = std::time::Instant::now();
         let located = search.session.try_locate_many(&strs).map_err(err)?;
         let t2 = std::time::Instant::now();
-        let mut out = Vec::with_capacity(count * 16);
-        for snippet in located {
-            match snippet {
-                Some(s) => {
-                    out.push(1);
-                    write_snippet(&s, &mut out);
-                }
-                None => out.push(0),
-            }
-        }
+        let out = pack_snippets(located, false, count);
         if timing {
             let bytes: usize = strs.iter().map(|s| s.len()).sum();
             eprintln!(
@@ -4481,16 +4520,7 @@ pub unsafe extern "C" fn se_search_locate_lines(
             at += n;
         }
         let located = search.session.try_locate_lines(&items).map_err(err)?;
-        let mut out = Vec::with_capacity(hit_count * 16);
-        for snippet in located {
-            match snippet {
-                Some(s) => {
-                    out.push(1);
-                    write_snippet(&s, &mut out);
-                }
-                None => out.push(0),
-            }
-        }
+        let out = pack_snippets(located, false, hit_count);
         Ok(SeBuffer::from_vec(out))
     })
 }
@@ -4624,22 +4654,7 @@ pub unsafe extern "C" fn se_search_locate_pairs(
         let search = search.as_mut().ok_or("null search")?;
         let items = pair_args(texts, lens, next_texts, next_lens, count)?;
         let located = search.session.try_locate_pairs(&items).map_err(err)?;
-        let mut out = Vec::with_capacity(count * 16);
-        for snippet in located {
-            match snippet {
-                Some(s) => {
-                    match s.break_at {
-                        Some(at) => {
-                            out.push(2);
-                            out.push(at as u32);
-                        }
-                        None => out.push(1),
-                    }
-                    write_snippet(&s, &mut out);
-                }
-                None => out.push(0),
-            }
-        }
+        let out = pack_snippets(located, true, count);
         Ok(SeBuffer::from_vec(out))
     })
 }
@@ -4681,22 +4696,7 @@ pub unsafe extern "C" fn se_search_finish_windows(
             .map(|(i, (t, n))| (WordWindow { matcher: w[3 * i], left: w[3 * i + 1], right: w[3 * i + 2] }, t, n))
             .collect();
         let located = search.finish_windows(&items).map_err(err)?;
-        let mut out = Vec::with_capacity(count * 16);
-        for snippet in located {
-            match snippet {
-                Some(s) => {
-                    match s.break_at {
-                        Some(at) => {
-                            out.push(2);
-                            out.push(at as u32);
-                        }
-                        None => out.push(1),
-                    }
-                    write_snippet(&s, &mut out);
-                }
-                None => out.push(0),
-            }
-        }
+        let out = pack_snippets(located, true, count);
         Ok(SeBuffer::from_vec(out))
     })
 }
@@ -5353,7 +5353,7 @@ pub const SE_OPEN_READ_ONLY: u32 = 1;
 /// with the host deciding every merge. No unfinished background merge
 /// restarts at the open (its record stays for `se_index_start_background_merge`),
 /// the writers of this handle never merge segments on their own (only
-/// `se_writer_merge_all`, the background merge the host starts and a full
+/// `se_writer_merge_and_close`, the background merge the host starts and a full
 /// build's own merges do), and no page warmer runs after opens and reloads
 /// (unless `SE_OPEN_WARM`).
 pub const SE_OPEN_NO_MERGE: u32 = 2;

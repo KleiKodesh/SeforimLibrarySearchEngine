@@ -275,6 +275,35 @@ pub struct LineDoc {
     pub extra: Vec<(Field, ExtraValue)>,
 }
 
+/// A [`LineDoc`] whose text and columns are borrowed: a host that has the
+/// text in its own buffer queues it with [`LineWriter::add_ref`] and the text
+/// is copied once, into the indexed document (issue #55 item 96).
+#[derive(Debug, Clone, Copy)]
+pub struct LineRef<'a> {
+    pub line_id: u64,
+    pub position: u64,
+    pub book_id: u64,
+    pub text: &'a str,
+    pub scope_key: Option<u64>,
+    pub no_cross: bool,
+    pub extra: &'a [(Field, ExtraValue)],
+}
+
+impl LineDoc {
+    /// The line as a [`LineRef`].
+    pub fn borrowed(&self) -> LineRef<'_> {
+        LineRef {
+            line_id: self.line_id,
+            position: self.position,
+            book_id: self.book_id,
+            text: &self.text,
+            scope_key: self.scope_key,
+            no_cross: self.no_cross,
+            extra: &self.extra,
+        }
+    }
+}
+
 /// The values of one host-valued column of a document ([`LineDoc::extra`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtraValue {
@@ -439,9 +468,10 @@ impl Drop for LineIndex {
     /// waits for it; [`LineIndex::close_wait`] stops and joins every thread).
     fn drop(&mut self) {
         self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        // a background merge stops at its next check (a plain merge already
-        // running finishes; it publishes atomically)
-        self.bg.cancel_detached();
+        // the last handle on the directory: its background merge stops at
+        // its next check (a plain merge already running finishes; it
+        // publishes atomically). Another handle still open keeps it running.
+        self.bg.release_handle();
     }
 }
 
@@ -1132,11 +1162,16 @@ impl WriterParts {
 
     /// [`LineIndex::build_fm_sidecar`] for the background merge (same lock
     /// and cache rules, at the calling thread's priority).
-    pub(crate) fn build_fm_sidecar(&self) -> Result<bool> {
+    pub(crate) fn build_fm_sidecar(&self, cancel: Option<&crate::CancelToken>) -> Result<bool> {
         self.reader.reload()?;
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
-        let built = crate::index::fm_index::file::build(&self.reader.searcher(), self.fields.text, &self.dir);
+        let flag = cancel.map(|c| c.flag());
+        let built = crate::index::fm_index::file::build_cancellable(&self.reader.searcher(), self.fields.text, &self.dir, flag.as_deref());
+        if cancel.is_some_and(|c| c.is_cancelled()) && built.is_err() {
+            self.fm.clear();
+            return Err(crate::Error::Cancelled);
+        }
         self.fm.clear();
         self.fm_repair.reset();
         built
@@ -1180,6 +1215,7 @@ impl WriterParts {
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
+            pending_books: Vec::new(),
             _update: update,
             _live: LiveView(self.reader.clone()),
         };
@@ -1249,6 +1285,7 @@ impl WriterParts {
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing,
             full_build: None,
+            pending_books: Vec::new(),
             _update: update,
             _live: LiveView(self.reader.clone()),
         };
@@ -1261,7 +1298,7 @@ impl WriterParts {
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
                 ranges: Default::default(),
-                _trim: crate::throttle::ram_cleanup::BuildTrim::start(),
+                _trim: crate::throttle::ram_cleanup::BuildTrim::start(&self.dir),
             });
         }
         Ok(writer)
@@ -1302,6 +1339,11 @@ pub struct LineWriter {
     /// The full-build state of an auto writer on a library index (merge as
     /// you go, trimmed mappings, heap release); `None` for every other writer.
     full_build: Option<FullBuild>,
+    /// Books whose delete is asked ([`Self::delete_book`]) and not queued
+    /// yet: queued as ONE delete before the next add, refresh or commit
+    /// (issue #55 item 92: the commit reads the book column once, not once
+    /// per book).
+    pending_books: Vec<u64>,
     /// The directory's update lock, held while the writer lives (after the
     /// tantivy writer is dropped: see [`crate::index::locks::update`]).
     _update: crate::index::locks::update::UpdateLock,
@@ -1667,6 +1709,11 @@ impl LineWriter {
     /// range: a range code built on the engine reserves (e.g. the user
     /// documents' ids, 2^62 to 2^63) is the caller's to respect.
     pub fn add(&mut self, line: &LineDoc) -> Result<()> {
+        self.add_ref(&line.borrowed())
+    }
+
+    /// [`Self::add`] with the text and columns borrowed (one copy of the text).
+    pub fn add_ref(&mut self, line: &LineRef<'_>) -> Result<()> {
         self.add_doc(line, line.scope_key.unwrap_or(line.line_id))
     }
 
@@ -1691,14 +1738,18 @@ impl LineWriter {
 
     /// The tantivy document of a line (pure; its extras checked by the caller).
     pub(crate) fn build_document(f: LineFields, line: &LineDoc, section: u64) -> tantivy::TantivyDocument {
+        Self::build_document_ref(f, &line.borrowed(), section)
+    }
+
+    fn build_document_ref(f: LineFields, line: &LineRef<'_>, section: u64) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
             f.book_id => line.book_id,
-            f.text => line.text.as_str(),
+            f.text => line.text,
         );
         if let Some(marked) = f.marked {
-            if crate::tokenizer::character_classifier::contains_attached_marks(&line.text) {
+            if crate::tokenizer::character_classifier::contains_attached_marks(line.text) {
                 document.add_u64(marked, MARKED_LINE);
             }
         }
@@ -1708,16 +1759,21 @@ impl LineWriter {
             // a text built of parts: the edges are its first part's, a long
             // word any part's
             let mut edges = if f.text_parts {
-                crate::search::_cross_line::edges::line_edges(crate::first_part(&line.text))
+                crate::search::_cross_line::edges::line_edges(crate::first_part(line.text))
             } else {
-                crate::search::_cross_line::edges::line_edges(&line.text)
+                crate::search::_cross_line::edges::line_edges(line.text)
             };
+            // the first part was scanned above: only the later parts are
+            // (none for a one-part text; issue #55 item 91)
             if f.text_parts && !edges.long_word {
-                let mut long = false;
-                crate::scan_parts(&line.text, false, true, |_, span| {
-                    long |= !crate::tokenizer::character_classifier::is_indexable_len(span.term_bytes)
-                });
-                edges.long_word = long;
+                let rest = &line.text[crate::first_part(line.text).len()..];
+                if !rest.is_empty() {
+                    let mut long = false;
+                    crate::scan_parts(rest, false, true, |_, span| {
+                        long |= !crate::tokenizer::character_classifier::is_indexable_len(span.term_bytes)
+                    });
+                    edges.long_word = long;
+                }
             }
             document.add_u64(first, edges.first.map_or(0, |p| p as u64 + 1));
             document.add_u64(last, edges.last.map_or(0, |p| p as u64 + 1));
@@ -1736,7 +1792,7 @@ impl LineWriter {
         if let Some(field) = f.section_id {
             document.add_u64(field, section);
         }
-        for (field, value) in &line.extra {
+        for (field, value) in line.extra {
             match value {
                 ExtraValue::U64s(values) => values.iter().for_each(|&v| document.add_u64(*field, v)),
                 ExtraValue::Text(text) => document.add_text(*field, text),
@@ -1746,12 +1802,13 @@ impl LineWriter {
         document
     }
 
-    fn add_doc(&mut self, line: &LineDoc, section: u64) -> Result<()> {
+    fn add_doc(&mut self, line: &LineRef<'_>, section: u64) -> Result<()> {
+        self.flush_book_deletes()?;
         if !line.extra.is_empty() {
             self.check_extra(line)?;
         }
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let document = Self::build_document(self.fields, line, section);
+        let document = Self::build_document_ref(self.fields, line, section);
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1797,8 +1854,8 @@ impl LineWriter {
     }
 
     /// Checks a document's host-valued columns against the schema.
-    fn check_extra(&self, line: &LineDoc) -> Result<()> {
-        for (field, value) in &line.extra {
+    fn check_extra(&self, line: &LineRef<'_>) -> Result<()> {
+        for (field, value) in line.extra {
             let want = match value {
                 ExtraValue::U64s(_) => ExtraKind::U64,
                 ExtraValue::Text(_) => ExtraKind::Text,
@@ -1846,10 +1903,24 @@ impl LineWriter {
     /// extra index field). Lines added after this call in the same batch
     /// are kept (a delete applies to the lines added before it).
     pub fn delete_book(&mut self, book_id: u64) -> Result<()> {
-        use std::ops::Bound;
-        let term = Term::from_field_u64(self.fields.book_id, book_id);
-        let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
-        self.writer.delete_query(Box::new(query))?;
+        // deletes asked one after another with no line added between them
+        // are queued as one (same effect: a delete applies to the lines added
+        // before it, and none was added in between)
+        self.pending_books.push(book_id);
+        Ok(())
+    }
+
+    /// Queues the books of [`Self::delete_book`] asked since the last call as
+    /// ONE delete: one pass over the book column per segment at the commit.
+    fn flush_book_deletes(&mut self) -> Result<()> {
+        if self.pending_books.is_empty() {
+            return Ok(());
+        }
+        let mut books = std::mem::take(&mut self.pending_books);
+        books.sort_unstable();
+        books.dedup();
+        let field = self.writer.index().schema().get_field_name(self.fields.book_id).to_string();
+        self.writer.delete_query(Box::new(BookSetQuery { field, books: std::sync::Arc::from(books) }))?;
         Ok(())
     }
 
@@ -1879,6 +1950,7 @@ impl LineWriter {
         }
         // a caller waits for it, as for a commit: normal priority
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
+        self.flush_book_deletes()?;
         self.writer.flush()?;
         self.reader.refresh_from(&self.writer)
     }
@@ -1895,6 +1967,7 @@ impl LineWriter {
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
+        self.flush_book_deletes()?;
         for state in &self.states {
             state.before_commit()?;
         }
@@ -1931,8 +2004,11 @@ impl LineWriter {
                 t.budget_max = t.budget_max.max(budget);
             }
         }
+        // the commit is durable: what follows only schedules merges, and an
+        // error there is no failed commit (issue #55 item 94); the final
+        // merge joins whatever segments remain
         if self.full_build.is_some() {
-            self.merge_adjacent()?;
+            let _ = self.merge_adjacent();
         }
         Ok(())
     }
@@ -2024,6 +2100,7 @@ impl LineWriter {
     /// Drops everything queued since the last commit (the shared reader is
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
+        self.pending_books.clear();
         for mut state in std::mem::take(&mut self.states) {
             state.after_rollback();
         }
@@ -2112,8 +2189,10 @@ impl LineWriter {
         };
         crate::search::searcher::CancelToken::check(cancel.as_ref())?;
         let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
-        self.commit(payload.as_deref())?;
+        // no policy merge may start on the commit below and take the
+        // segments the re-sort is about to read (issue #55 item 80)
         self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        self.commit(payload.as_deref())?;
         let flag = cancel.clone().unwrap_or_default();
         let book_order: std::sync::Arc<Vec<u64>> = std::sync::Arc::new(book_order.to_vec());
         let plan_error: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
@@ -2476,7 +2555,8 @@ fn page_warmer(
 ) -> std::sync::Arc<dyn tantivy::Warmer> {
     std::sync::Arc::new(LineWarmer {
         threads,
-        pages: tantivy::PageWarmer::new(tantivy::PageWarmer::dictionary_components()),
+        pages: tantivy::PageWarmer::dictionary_components(),
+        seen: Default::default(),
         fm,
         dir,
         text,
@@ -2487,7 +2567,13 @@ fn page_warmer(
 struct LineWarmer {
     /// The index's threads: the sidecar warmer runs as one of them.
     threads: std::sync::Arc<Threads>,
-    pages: tantivy::PageWarmer,
+    /// The segment files read page by page (tantivy's
+    /// `PageWarmer::dictionary_components`), on one of the index's threads
+    /// with its closing check, so [`LineIndex::close_wait`] joins it (issue
+    /// #55 item 100; tantivy's own `PageWarmer` thread is detached).
+    pages: Vec<tantivy::index::SegmentComponent>,
+    /// Segments already warmed (or being warmed), pruned to the live ones.
+    seen: std::sync::Mutex<std::collections::HashSet<tantivy::index::SegmentId>>,
     fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
     text: Field,
@@ -2497,7 +2583,23 @@ struct LineWarmer {
 
 impl tantivy::Warmer for LineWarmer {
     fn warm(&self, searcher: &Searcher) -> tantivy::Result<()> {
-        self.pages.warm(searcher)?;
+        let new: Vec<u32> = {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            (searcher.segment_readers().iter().enumerate())
+                .filter(|(_, segment)| seen.insert(segment.segment_id()))
+                .map(|(ord, _)| ord as u32)
+                .collect()
+        };
+        if !new.is_empty() {
+            // a reload waits for its warmers: the reading goes to its own
+            // thread, which holds the searcher (its files) until it is done
+            let (searcher, components, closing) = (searcher.clone(), self.pages.clone(), self.threads.closing.clone());
+            let _ = self.threads.spawn("seforim-page-warmer", move || {
+                for ord in new {
+                    warm_segment_pages(&searcher, ord, &components, &closing);
+                }
+            });
+        }
         let segment = match searcher.segment_readers() {
             [segment] => segment.segment_id(),
             _ => return Ok(()),
@@ -2526,6 +2628,102 @@ impl tantivy::Warmer for LineWarmer {
     }
 
     fn garbage_collect(&self, live: &[&tantivy::SearcherGeneration]) {
-        self.pages.garbage_collect(live);
+        let live: std::collections::HashSet<tantivy::index::SegmentId> =
+            live.iter().flat_map(|generation| generation.segments().keys().copied()).collect();
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| live.contains(id));
+    }
+}
+
+/// Reads one byte of every page of the given files of segment `ord` (as
+/// tantivy's `PageWarmer`), stopping once the index is closing (checked
+/// every 1 MB). A file the segment lacks or that cannot be read is skipped.
+fn warm_segment_pages(
+    searcher: &Searcher,
+    ord: u32,
+    components: &[tantivy::index::SegmentComponent],
+    closing: &crate::search::searcher::CancelToken,
+) {
+    let index = searcher.index();
+    let segment = searcher.segment_reader(ord);
+    let meta = index.new_segment_meta(segment.segment_id(), segment.max_doc());
+    for component in components {
+        if closing.is_cancelled() {
+            return;
+        }
+        let path = meta.relative_path(component.clone());
+        let Ok(file) = tantivy::Directory::open_read(index.directory(), &path) else { continue };
+        let Ok(bytes) = file.read_bytes() else { continue };
+        let mut sum = 0u8;
+        for (i, page) in bytes.as_slice().chunks(4096).enumerate() {
+            if i % 256 == 0 && closing.is_cancelled() {
+                return;
+            }
+            sum = sum.wrapping_add(page[0]);
+        }
+        std::hint::black_box(sum);
+    }
+}
+
+/// The delete of [`LineWriter::delete_book`]'s books: the docs whose value
+/// of the u64 fast field `field` (the group role's) is one of `books`
+/// (sorted, distinct), found in one pass over the column per segment.
+#[derive(Clone, Debug)]
+struct BookSetQuery {
+    field: String,
+    books: std::sync::Arc<[u64]>,
+}
+
+impl tantivy::query::Query for BookSetQuery {
+    fn weight(&self, _: tantivy::query::EnableScoring<'_>) -> tantivy::Result<Box<dyn tantivy::query::Weight>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl tantivy::query::Weight for BookSetQuery {
+    fn scorer(&self, reader: &tantivy::SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn tantivy::query::Scorer>> {
+        let column = reader.fast_fields().u64(&self.field)?;
+        let mut docs = Vec::new();
+        for doc in 0..reader.max_doc() {
+            if column.values_for_doc(doc).any(|v| self.books.binary_search(&v).is_ok()) {
+                docs.push(doc);
+            }
+        }
+        Ok(Box::new(tantivy::query::ConstScorer::new(VecDocs { docs, cursor: 0 }, boost)))
+    }
+
+    fn explain(&self, reader: &tantivy::SegmentReader, doc: tantivy::DocId) -> tantivy::Result<tantivy::query::Explanation> {
+        let column = reader.fast_fields().u64(&self.field)?;
+        if !column.values_for_doc(doc).any(|v| self.books.binary_search(&v).is_ok()) {
+            return Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} is not in the books")));
+        }
+        Ok(tantivy::query::Explanation::new("BookSetQuery", 1.0))
+    }
+}
+
+/// An ascending doc list as a doc set.
+struct VecDocs {
+    docs: Vec<tantivy::DocId>,
+    cursor: usize,
+}
+
+impl tantivy::DocSet for VecDocs {
+    fn advance(&mut self) -> tantivy::DocId {
+        self.cursor = (self.cursor + 1).min(self.docs.len());
+        self.doc()
+    }
+
+    fn seek(&mut self, target: tantivy::DocId) -> tantivy::DocId {
+        if self.doc() < target {
+            self.cursor += self.docs[self.cursor..].partition_point(|&d| d < target);
+        }
+        self.doc()
+    }
+
+    fn doc(&self) -> tantivy::DocId {
+        self.docs.get(self.cursor).copied().unwrap_or(tantivy::TERMINATED)
+    }
+
+    fn size_hint(&self) -> u32 {
+        (self.docs.len() - self.cursor) as u32
     }
 }

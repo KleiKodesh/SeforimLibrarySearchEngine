@@ -541,7 +541,8 @@ def speed_lines():
                 first_med = sm.get("first_median_ms", statistics.median(first) if first else None)
                 cells.append(f"{name}: median {t(sm.get('median_ms', statistics.median([r['total_ms'] for r in rows])))}"
                              + (f", first batch {t(first_med)}" if first_med is not None else ""))
-        out.append(f"| {title} | " + "; ".join(cells) + " |")
+        if cells:  # a set with no result in this output dir gets no row (issue #55 item 230)
+            out.append(f"| {title} | " + "; ".join(cells) + " |")
     return out
 
 
@@ -573,8 +574,10 @@ readme_block = "\n".join([
     ("**Parity with FtsLib** (first 20,000 hits): " + "no positions: every set identical (" + ", ".join(x[0] for x in PAR_RUN) + "); positions: " + ("identical hit sets on every set" if all(x[2] and x[2].startswith(x[2].split(" ")[0].split("/")[1] + "/") for x in PAR_RUN) else "same hits without a distance, only added hits with one") + ", snippet windows differ (word-tightest window, issue #21)" + "." if PAR_ALL_SAME
      else "**Parity with FtsLib** (identical lines, first 20,000 hits): " + parity_summary() + "."), "",
     *([f"**Machine:** {MACHINE_LINE}", ""] if MACHINE_LINE else []),
-    "**Search speed** (every hit read, median per query):", "",
-    "| Set | Per engine |", "|---|---|", *speed_lines(), "",
+    *(["**Search speed** (every hit read, median per query):", "",
+       "| Set | Per engine |", "|---|---|", *speed_lines(), ""] if speed_lines()
+      else ["**Search speed:** not run in this output dir (per search type: the typespeed workflow, "
+            "`dev/full-library-runs/results/typespeed/`).", ""]),
 ])
 claude_block = "\n".join([
     "## Current specs (generated; update with the specs md)",

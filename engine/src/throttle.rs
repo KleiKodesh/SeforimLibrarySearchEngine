@@ -403,8 +403,8 @@ pub mod ram_cleanup {
 //!   added hundreds of MB to the build's peak. [`TrimDirectory`] is
 //!   tantivy's own [`MmapDirectory`] (same cache, locks and watches) that
 //!   records every mapping it hands out; while a full-build writer is open
-//!   ([`BuildTrim`]) a thread drops those pages from the working set every
-//!   500 ms (unix `MADV_DONTNEED`, Windows `VirtualUnlock` on an unlocked
+//!   ([`BuildTrim`]) a thread drops the pages of that index's mappings
+//!   (never another index's) from the working set every 500 ms (unix `MADV_DONTNEED`, Windows `VirtualUnlock` on an unlocked
 //!   range). The pages stay in the OS file cache; a later read faults them
 //!   back in at no disk cost. With no build open it does nothing, so
 //!   searches read the files exactly as plain mmap.
@@ -415,9 +415,8 @@ pub mod ram_cleanup {
 
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Once, Weak};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 use tantivy::directory::error::{
     DeleteError, LockError, OpenDirectoryError, OpenReadError, OpenWriteError,
@@ -430,13 +429,22 @@ use tantivy::directory::{
 /// The index directory for `dir`: [`MmapDirectory`] plus the mapping
 /// registry the build trimmer reads.
 pub fn open(dir: &Path) -> Result<Box<dyn Directory>, OpenDirectoryError> {
-    Ok(Box::new(TrimDirectory { inner: MmapDirectory::open(dir)? }))
+    let inner = MmapDirectory::open(dir)?;
+    Ok(Box::new(TrimDirectory { inner, key: Arc::new(dir_key(dir)) }))
+}
+
+/// The key a directory's mappings and builds are registered under.
+fn dir_key(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// [`MmapDirectory`] that records its mappings for the build trimmer.
 #[derive(Clone, Debug)]
 pub struct TrimDirectory {
     inner: MmapDirectory,
+    /// The directory's key ([`dir_key`]): only the mappings of a directory
+    /// being built are trimmed (issue #55 item 111).
+    key: Arc<PathBuf>,
 }
 
 impl Directory for TrimDirectory {
@@ -447,7 +455,7 @@ impl Directory for TrimDirectory {
             // the whole file as one slice of the mapping (no copy): its start
             // is the mapping's start, page aligned
             if let Ok(bytes) = handle.read_bytes(0..len) {
-                register(&handle, bytes.as_slice().as_ptr() as usize, len);
+                register(&self.key, &handle, bytes.as_slice().as_ptr() as usize, len);
             }
         }
         Ok(handle)
@@ -478,58 +486,96 @@ impl Directory for TrimDirectory {
     }
 }
 
-/// A mapping by its start address: the handle that keeps it mapped (weak:
-/// the registry never keeps a file mapped, so merged-away files can go) and
-/// its length.
-type Maps = HashMap<usize, (Weak<dyn FileHandle>, usize)>;
+/// A mapping by its start address: its directory's key, the handle that
+/// keeps it mapped (weak: the registry never keeps a file mapped, so
+/// merged-away files can go) and its length.
+type Maps = HashMap<usize, (Arc<PathBuf>, Weak<dyn FileHandle>, usize)>;
 
 static MAPS: Mutex<Option<Maps>> = Mutex::new(None);
-/// Full-build writers open now ([`BuildTrim`]).
-static BUILDS: AtomicUsize = AtomicUsize::new(0);
-static TRIMMER: Once = Once::new();
 
-fn register(handle: &Arc<dyn FileHandle>, start: usize, len: usize) {
+/// The directories with a full-build writer open now ([`BuildTrim`]), each
+/// with its writer count, and whether the trimmer thread runs.
+#[derive(Default)]
+struct Builds {
+    dirs: HashMap<PathBuf, usize>,
+    trimmer: bool,
+}
+
+static BUILDS: Mutex<Option<Builds>> = Mutex::new(None);
+
+fn builds() -> std::sync::MutexGuard<'static, Option<Builds>> {
+    BUILDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn register(key: &Arc<PathBuf>, handle: &Arc<dyn FileHandle>, start: usize, len: usize) {
     let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
     let maps = maps.get_or_insert_with(HashMap::new);
     // a search-only process never trims: keep the registry small
     if maps.len() >= 4096 {
-        maps.retain(|_, (w, _)| w.strong_count() > 0);
+        maps.retain(|_, (_, w, _)| w.strong_count() > 0);
     }
-    maps.insert(start, (Arc::downgrade(handle), len));
+    maps.insert(start, (key.clone(), Arc::downgrade(handle), len));
 }
 
 /// Held by a full-build writer: while any is alive, the trimmer drops the
-/// index mappings' pages from the working set every 500 ms.
-pub struct BuildTrim(());
+/// pages of the mappings of the directories being built (only theirs) from
+/// the working set every 500 ms. The thread ends when the last build ends
+/// (issue #55 items 111, 112).
+pub struct BuildTrim(PathBuf);
 
 impl BuildTrim {
-    pub fn start() -> BuildTrim {
-        BUILDS.fetch_add(1, Ordering::SeqCst);
-        TRIMMER.call_once(|| {
-            let _ = std::thread::Builder::new().name("index build trimmer".into()).spawn(|| loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                if BUILDS.load(Ordering::SeqCst) == 0 {
-                    continue;
-                }
-                // upgraded handles keep their mappings alive while we advise them
-                let live: Vec<(Arc<dyn FileHandle>, usize, usize)> = {
-                    let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
-                    let Some(maps) = maps.as_mut() else { continue };
-                    maps.retain(|_, (w, _)| w.strong_count() > 0);
-                    maps.iter().filter_map(|(&start, (w, len))| Some((w.upgrade()?, start, *len))).collect()
-                };
-                for (_handle, start, len) in &live {
-                    drop_resident(*start, *len);
-                }
-            });
-        });
-        BuildTrim(())
+    pub fn start(dir: &Path) -> BuildTrim {
+        let key = dir_key(dir);
+        let mut guard = builds();
+        let state = guard.get_or_insert_with(Builds::default);
+        *state.dirs.entry(key.clone()).or_default() += 1;
+        if !state.trimmer {
+            let spawned = std::thread::Builder::new().name("index build trimmer".into()).spawn(trim_while_building);
+            state.trimmer = spawned.is_ok();
+        }
+        BuildTrim(key)
+    }
+}
+
+/// The trimmer thread: every 500 ms while a build is open.
+fn trim_while_building() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let building: Vec<PathBuf> = {
+            let mut guard = builds();
+            let state = guard.get_or_insert_with(Builds::default);
+            if state.dirs.is_empty() {
+                state.trimmer = false;
+                return;
+            }
+            state.dirs.keys().cloned().collect()
+        };
+        // upgraded handles keep their mappings alive while we advise them
+        let live: Vec<(Arc<dyn FileHandle>, usize, usize)> = {
+            let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(maps) = maps.as_mut() else { continue };
+            maps.retain(|_, (_, w, _)| w.strong_count() > 0);
+            (maps.iter())
+                .filter(|(_, (key, _, _))| building.iter().any(|b| b == key.as_ref()))
+                .filter_map(|(&start, (_, w, len))| Some((w.upgrade()?, start, *len)))
+                .collect()
+        };
+        for (_handle, start, len) in &live {
+            drop_resident(*start, *len);
+        }
     }
 }
 
 impl Drop for BuildTrim {
     fn drop(&mut self) {
-        BUILDS.fetch_sub(1, Ordering::SeqCst);
+        let mut guard = builds();
+        let Some(state) = guard.as_mut() else { return };
+        if let Some(n) = state.dirs.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                state.dirs.remove(&self.0);
+            }
+        }
     }
 }
 

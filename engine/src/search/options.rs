@@ -2206,10 +2206,21 @@ impl SearchRequest {
             return OtzariaScores::Off;
         }
         let adjacent = self.groups.len() > 1
-            && self.require_ordered
-            && match &self.gaps {
-                Some(g) => g.iter().all(|&x| x == 0),
-                None => self.max_word_distance == Some(0),
+            && match &self.proximity {
+                // the typed rule lowered (issue #55 item 117)
+                Some(ProximitySpec::Ordered { gaps }) => gaps.iter().all(|&x| x == 0),
+                Some(_) => false,
+                None => {
+                    (self.require_ordered
+                        && match &self.gaps {
+                            Some(g) => g.iter().all(|&x| x == 0),
+                            None => self.max_word_distance == Some(0),
+                        })
+                        // the whole query one quoted phrase, adjacent (issue #55 item 117)
+                        || (self.required_phrases.len() == 1
+                            && self.required_phrases[0].len() == self.groups.len()
+                            && self.required_phrase_gaps.iter().flatten().all(|&x| x == 0))
+                }
             };
         if adjacent { OtzariaScores::Phrase } else { OtzariaScores::Words }
     }

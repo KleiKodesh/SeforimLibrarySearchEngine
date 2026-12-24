@@ -193,8 +193,10 @@ impl HybridSearchRequest {
 /// (`SemanticRankingOptions::defaults()` in otzaria_search_engine): the `Balanced` preset's
 /// labels and caches with rank fusion (`k` 60), semantic threshold 0.55, agreement bonus 0.1,
 /// no phrase / rare-word / section bonus or duplicate penalty, no metadata ranking, candidate
-/// window x2, foundational bonus 0.002 with a half-share foundational query, window and alias
-/// penalties 0.04, BM25 saturation 10, the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5.
+/// window x2, foundational bonus 0.002, window and alias penalties 0.04, BM25 saturation 10,
+/// the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5. 7.6.2's half-share foundational
+/// query is not sent (share 0): the library's line-key resolver admits no facet filter, so
+/// it was refused on every search (one warning each, no candidates; issue #55 item 121).
 pub fn plain_fusion_profile() -> RankingProfile {
     use seforim_semantic::FusionStrategy;
     let preset = RankingProfile::from_profile(SearchProfile::Balanced);
@@ -212,7 +214,7 @@ pub fn plain_fusion_profile() -> RankingProfile {
         metadata_ranking_enabled: false,
         candidate_window_multiplier: 2.0,
         foundational_bonus: 0.002,
-        foundational_candidate_share: 0.5,
+        foundational_candidate_share: 0.0,
         window_penalty: 0.04,
         alias_penalty: 0.04,
         ..preset
@@ -552,11 +554,21 @@ impl LineIndex {
                 ))
             }
         };
+        // a line regex's hits are candidates the host's texts decide: fused or
+        // listed they would count as found lines (issue #55 item 116)
+        if full_text.as_ref().is_some_and(|r| r.line_regex.is_some()) {
+            return Err(Error::Unsupported(
+                "hybrid search: a line regex (line_regex) cannot be the full-text side: its candidates are decided on the line texts".into(),
+            ));
+        }
         if let Some(r) = full_text.as_mut() {
             r.term_freq_one = request.plain_fusion;
             // Otzaria's fuzzy candidates come in its fuzzy relevance order (its ranked fuzzy query,
             // `build_smart_fuzzy_query`): the relevance order, whose scores are Otzaria's.
-            let fuzzy = request.full_text.as_ref().is_some_and(|o| o.terms.iter().any(|t| t.options.fuzzy_distance.is_some()));
+            // (an excluded word's options never change the order: issue #55 item 118)
+            let fuzzy = request.full_text.as_ref().is_some_and(|o| {
+                o.terms.iter().any(|t| t.options.exclude != Some(true) && t.options.fuzzy_distance.is_some())
+            });
             if request.plain_fusion && fuzzy {
                 r.order = ResultsOrder::Relevance;
             }
@@ -580,8 +592,13 @@ impl LineIndex {
             seforim_semantic::Error::Cancelled => Error::Cancelled,
             e => Error::Unsupported(format!("hybrid search: {e}")),
         };
-        let full_text = self.full_text_request(request)?;
-        let filter = LineFilter::of(full_text.as_ref());
+        // lowered once per session: a search held open from an earlier window keeps its
+        // request (issue #55 item 122)
+        let full_text: Option<std::sync::Arc<SearchRequest>> = match open.as_ref() {
+            Some(o) => Some(o.request.clone()),
+            None => self.full_text_request(request)?.map(std::sync::Arc::new),
+        };
+        let filter = LineFilter::of(full_text.as_deref());
         let ordered = request.order == HybridOrder::Books;
         let mut semantic = request.semantic.clone();
         semantic.ranking = request.ranking();
@@ -911,6 +928,9 @@ pub(crate) struct OpenFullText {
     /// Each line's line index, aligned with `result.hits` as far as read (None: not read yet;
     /// Some(None): its book has no start in the index).
     lines: Vec<Option<Option<u64>>>,
+    /// The full-text request as lowered from the session's options (before the open's own
+    /// settings): the later windows read it instead of lowering the options again.
+    request: std::sync::Arc<SearchRequest>,
 }
 
 /// The most full-text lines an open search holds: the largest pool and one line more (whether
@@ -991,12 +1011,13 @@ impl LineIndex {
     /// `call` (the opening page's token) cancels the opening; the search runs on its own token after.
     fn open_full_text(
         &self,
-        mut full_text: SearchRequest,
+        request: std::sync::Arc<SearchRequest>,
         whole: bool,
         plain: bool,
         snapshot: &crate::search::searcher::SetSnapshot,
         call: &CancelToken,
     ) -> Result<OpenFullText> {
+        let mut full_text = (*request).clone();
         full_text.with_scores = !plain && full_text.order != ResultsOrder::Relevance;
         let streamed = plain || (full_text.with_scores && !whole);
         full_text.by_score = (streamed && !plain).then_some(OPEN_LIMIT);
@@ -1044,7 +1065,7 @@ impl LineIndex {
             Ok(result)
         })();
         match opened {
-            Ok(result) => Ok(OpenFullText { result, snapshot: snapshot.clone(), cancel: own, lines: Vec::new() }),
+            Ok(result) => Ok(OpenFullText { result, snapshot: snapshot.clone(), cancel: own, lines: Vec::new(), request }),
             Err(e) => {
                 // its producer ends now
                 own.cancel();
@@ -1065,14 +1086,21 @@ impl LineIndex {
         texts: &HashMap<u64, String>,
         cancel: Option<CancelToken>,
     ) -> Result<Vec<u64>> {
-        let Some(full_text) = self.full_text_request(request)? else { return Ok(Vec::new()) };
+        // (lowered only when no search is open yet: issue #55 item 122)
+        let full_text = match open.is_none() {
+            true => match self.full_text_request(request)? {
+                Some(f) => Some(std::sync::Arc::new(f)),
+                None => return Ok(Vec::new()),
+            },
+            false => None,
+        };
         if request.semantic.mode == HybridMode::Semantic {
             return Ok(Vec::new());
         }
         let call = cancel.unwrap_or_default();
         let asked = if request.order == HybridOrder::Books { seforim_semantic::MAX_K } else { window.min(seforim_semantic::MAX_K) };
         let pool = request.lexical_pool.unwrap_or(asked.saturating_mul(2)).min(MAX_LEXICAL_POOL);
-        if open.is_none() {
+        if let Some(full_text) = full_text {
             let snapshot = self.set_snapshot();
             *open = Some(self.open_full_text(full_text, request.whole_full_text, false, &snapshot, &call)?);
         }
@@ -1376,7 +1404,7 @@ impl LineIndex {
                 full_text.order = order;
                 full_text.book_generations = generations;
                 full_text.term_freq_one = false;
-                session.full_text = Some(self.open_full_text(full_text, false, true, &snapshot, &call)?);
+                session.full_text = Some(self.open_full_text(std::sync::Arc::new(full_text), false, true, &snapshot, &call)?);
                 session.read = 0;
             }
             let o = session.full_text.as_mut().expect("opened above");

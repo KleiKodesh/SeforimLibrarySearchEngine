@@ -160,6 +160,10 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             new Dictionary<string, (SqliteCommand, string[])>();
         private readonly HashSet<SqliteCommand> _busy = new HashSet<SqliteCommand>();
 
+        /// <summary>The most prepared statements kept per connection: the full chunk of each query
+        /// kind and a few tail sizes; any other is prepared for its one call.</summary>
+        private const int MaxKeptStatements = 32;
+
         public SeforimDbCorpusConnection(string databasePath)
         {
             Stamp = SeforimDbFileStamp.Of(databasePath);
@@ -674,7 +678,10 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             {
                 var command = _connection.CreateCommand();
                 command.CommandText = sql;
-                entry = (command, AddChunkParameters(command, parameterCount));
+                var names = AddChunkParameters(command, parameterCount);
+                // a bounded number kept (issue #55 item 207): past it a statement is a one-off
+                if (_statements.Count >= MaxKeptStatements) return (command, names, false);
+                entry = (command, names);
                 _statements[sql] = entry;
             }
             if (_busy.Add(entry.Command)) return (entry.Command, entry.Names, true);
@@ -958,6 +965,11 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             // The codec holds the database's zstd dictionary, which is megabytes - release it
             // with the connection it belongs to rather than waiting for a collection.
             _codec.Dispose();
+            // the connection is pooled (OpenCorpusRead): disposed alone it would wait in the
+            // provider's pool with its page cache and seforim.db open; clearing the pool closes
+            // it for real (issue #55 item 206; a connection of that pool in use elsewhere is
+            // closed when it is returned instead of being kept)
+            SqliteConnection.ClearPool(_connection);
             _connection.Dispose();
         }
     }

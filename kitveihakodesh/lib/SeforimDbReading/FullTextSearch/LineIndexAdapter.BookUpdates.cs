@@ -73,16 +73,9 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 return NotApplicable(change);
 
             using var corpus = _openCorpus();
-            var hashes = corpus.BookContentHashes();
-            if (hashes == null) return NotApplicable("the database has no book.contentHash");
             var ranges = corpus.BookPositionRanges();
-            var current = new Dictionary<long, BookStamp>(hashes.Count);
-            foreach (var kv in hashes)
-            {
-                long lines = ranges.TryGetValue(kv.Key, out var r) ? r.Count : 0;
-                long notes = ranges.TryGetValue(SeforimDbNoteIds.EncodeBook(kv.Key), out var n) ? n.Count : 0;
-                current[kv.Key] = new BookStamp(kv.Value, lines, notes);
-            }
+            var current = CurrentBookStamps(corpus, ranges);
+            if (current == null) return NotApplicable("the database has no book.contentHash");
 
             var order = corpus.CatalogBookOrder();
             string orderStamp = OrderStamp(order);
@@ -195,6 +188,44 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             report.MergeStarted = Engine().StartBackgroundMerge(repackOrder);
             report.Elapsed = sw.Elapsed;
             return report;
+        }
+
+        /// <summary>Each book's stamp in the database now (its <c>book.contentHash</c>, line and
+        /// note counts); null when the database has no <c>book.contentHash</c>.</summary>
+        private static Dictionary<long, BookStamp>? CurrentBookStamps(
+            SeforimDbFtsCorpus corpus, Dictionary<long, (long First, long Count)> ranges)
+        {
+            var hashes = corpus.BookContentHashes();
+            if (hashes == null) return null;
+            var current = new Dictionary<long, BookStamp>(hashes.Count);
+            foreach (var kv in hashes)
+            {
+                long lines = ranges.TryGetValue(kv.Key, out var r) ? r.Count : 0;
+                long notes = ranges.TryGetValue(SeforimDbNoteIds.EncodeBook(kv.Key), out var n) ? n.Count : 0;
+                current[kv.Key] = new BookStamp(kv.Value, lines, notes);
+            }
+            return current;
+        }
+
+        /// <summary>The per-book record of the database now, as a full build stores it in its last
+        /// commit (issue #55 item 192: a later database change then updates only the changed books);
+        /// null when the database has no <c>book.contentHash</c>. Read when the build reads its
+        /// fingerprint, so it describes the database the build indexes.</summary>
+        private string? CurrentBooksRecord()
+        {
+            using var corpus = _openCorpus();
+            var current = CurrentBookStamps(corpus, corpus.BookPositionRanges());
+            return current == null ? null : FormatBooks(current, OrderStamp(corpus.CatalogBookOrder()));
+        }
+
+        /// <summary>True when the index is complete and a per-book update can bring it to the
+        /// database now: the database changed since the build or update (its fingerprint), or an
+        /// update was cut off (pending books). The caller then runs <see cref="UpdateChangedBooks"/>
+        /// (it says when it does not apply) instead of a full rebuild (issue #55 item 193).</summary>
+        public bool NeedsBookUpdate(string fingerprint)
+        {
+            var state = ReadBuildState();
+            return state != null && state.Complete && (state.Fingerprint != fingerprint || !string.IsNullOrEmpty(state.Pending));
         }
 
         /// <summary>The background merge of the engine index (issue #29): see

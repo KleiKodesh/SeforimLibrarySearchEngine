@@ -150,28 +150,67 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                     return;
                 }
                 var engine = GetEngine();
-                string reason;
-                try
-                {
-                    var state = engine.Index.ReadBuildState();
-                    string fingerprint = _source!.ContentFingerprint(LineIndexAdapter.IndexFormatVersion);
-                    if (state != null && state.Complete && state.Fingerprint == fingerprint)
-                    {
-                        _isReady = true;
-                        WarmBookPositionsInBackground();
-                        return;
-                    }
-                    reason = state == null ? "no index yet"
-                        : state.Fingerprint == fingerprint ? "resuming an interrupted build"
-                        : "stale index: " + (_source!.DescribeFingerprintChange(state.Fingerprint, fingerprint) ?? "built from another database or format");
-                }
+                string fingerprint;
+                try { fingerprint = _source!.ContentFingerprint(LineIndexAdapter.IndexFormatVersion); }
                 catch (Exception ex)
                 {
-                    _log(FtsIndexLogLevel.Error, "FTS: index state could not be read", ex);
+                    // the database cannot be read: a terminal state, reported (issue #55 item 196)
+                    _log(FtsIndexLogLevel.Error, "FTS: the database could not be read", ex);
+                    _buildFailed = true;
+                    NotifyProgress();
                     return;
                 }
+                LineIndexAdapter.BuildState? state;
+                try { state = engine.Index.ReadBuildState(); }
+                catch (Exception ex)
+                {
+                    // an index that does not open (an older format, a damaged file) is rebuilt
+                    // once; if that fails too the state is failed (issue #55 item 196)
+                    _log(FtsIndexLogLevel.Error, "FTS: index state could not be read", ex);
+                    if (_unreadableReset) { _buildFailed = true; NotifyProgress(); return; }
+                    _unreadableReset = true;
+                    _ = Task.Run(() => ResetIndex("the index could not be opened: " + ex.Message));
+                    return;
+                }
+                if (state != null && state.Complete && state.Fingerprint == fingerprint && string.IsNullOrEmpty(state.Pending))
+                {
+                    _isReady = true;
+                    WarmBookPositionsInBackground();
+                    return;
+                }
+                if (state != null && state.Complete)
+                {
+                    // changed while the app was closed, or an update cut off by its exit: only the
+                    // changed and pending books are written (issue #55 item 193); the complete index
+                    // answers meanwhile
+                    _isReady = true;
+                    string change = state.Fingerprint == fingerprint ? "an update was cut off"
+                        : _source!.DescribeFingerprintChange(state.Fingerprint, fingerprint) ?? "changed";
+                    StartBookUpdate("changed while closed: " + change);
+                    return;
+                }
+                string reason = state == null ? "no index yet"
+                    : state.Fingerprint == fingerprint ? "resuming an interrupted build"
+                    : "stale index: " + (_source!.DescribeFingerprintChange(state.Fingerprint, fingerprint) ?? "built from another database or format");
                 StartBackground(reason, RunBuild);
             }
+        }
+
+        /// <summary>A rebuild was started because the index did not open (issue #55 item 196).</summary>
+        private bool _unreadableReset;
+
+        /// <summary>Starts the per-book update (issue #29) as THE background work (call under
+        /// _lock): only the changed and pending books are written; when it does not apply, the
+        /// index is wiped and rebuilt.</summary>
+        private void StartBookUpdate(string reason)
+        {
+            StartBackground(reason, (engine, ct) =>
+            {
+                var report = engine.Index.UpdateChangedBooks(ct, line => _log(FtsIndexLogLevel.Information, "FTS update: " + line, null));
+                engine.InvalidateBookPositions();
+                _log(FtsIndexLogLevel.Information, "FTS " + report, null);
+                if (!report.Applicable) _ = Task.Run(() => ResetIndex(reason + ": " + report.Reason));
+            });
         }
 
         /// <summary>Starts <paramref name="work"/> as THE background build (call under _lock).</summary>
@@ -192,7 +231,12 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 catch (Exception ex)
                 {
                     _log(FtsIndexLogLevel.Error, "FTS index build failed", ex);
-                    if (!_isReady) _buildFailed = true;   // terminal: nothing retries in this process
+                    // terminal: nothing retries in this process. A complete index (a per-book
+                    // update failed over it) still answers; a partial one is not "ready": the
+                    // failure is reported (issue #55 item 195)
+                    bool complete;
+                    try { complete = engine.Index.IsBuilt; } catch { complete = false; }
+                    if (!complete) { _isReady = false; _buildFailed = true; }
                 }
                 finally
                 {
@@ -211,6 +255,9 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         private void RunBuild(SeforimDbFtsEngine engine, CancellationToken ct)
         {
             _log(FtsIndexLogLevel.Information, "FTS build starting, index=" + _indexPath, null);
+            // searches answer once a commit lands (committed segments are searchable), not at the
+            // first progress report (issue #55 item 194)
+            engine.Index.OnCommit = done => { if (!_isReady && done > 0) { _isReady = true; NotifyProgress(); } };
             engine.Index.BuildLines(
                 onProgress: (done, total) =>
                 {
@@ -218,7 +265,6 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                     _total = (int)Math.Min(total, int.MaxValue);
                     _processed = (int)Math.Min(done, int.MaxValue);
                     _pct = Math.Min(99.9, done * 100.0 / total);
-                    if (!_isReady && done > 0) _isReady = true;   // committed segments are searchable
                     NotifyProgress();
                 },
                 ct: ct,
@@ -259,13 +305,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                     change = _source!.DescribeFingerprintChange(state.Fingerprint, fingerprint) ?? "changed";
                 }
                 catch { return false; }
-                StartBackground("changed while running: " + change, (engine, ct) =>
-                {
-                    var report = engine.Index.UpdateChangedBooks(ct, line => _log(FtsIndexLogLevel.Information, "FTS update: " + line, null));
-                    engine.InvalidateBookPositions();
-                    _log(FtsIndexLogLevel.Information, "FTS " + report, null);
-                    if (!report.Applicable) _ = Task.Run(() => ResetIndex("changed while running: " + report.Reason));
-                });
+                StartBookUpdate("changed while running: " + change);
                 return true;
             }
         }
@@ -312,7 +352,13 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 try { build?.Wait(); } catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS reset: prior build ended with an exception", ex); }
                 foreach (var kv in _sessions)
                     try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
-                for (int i = 0; i < 50 && !_sessions.IsEmpty; i++) Thread.Sleep(100);
+                // every streamed search ends before the engine it reads is closed and its folder
+                // deleted, as the one-shot searches below (issue #55 item 197); logged once
+                for (int i = 0; !_sessions.IsEmpty; i++)
+                {
+                    if (i == 50) _log(FtsIndexLogLevel.Warning, "FTS reset: waiting for " + _sessions.Count + " streamed search(es) to end", null);
+                    Thread.Sleep(100);
+                }
                 // One-shot searches (Search, LinesSearch) cannot be cancelled: wait for them to
                 // finish before the engine they read is closed (new ones are refused while the
                 // reset is in flight). Core disposes without waiting; this waits, logging once.
@@ -526,7 +572,9 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
 
                 // A new search SUPERSEDES the previous in-flight one (latest search wins).
                 var prevId = Interlocked.Exchange(ref _currentSearchId, id);
-                if (prevId != null && _sessions.TryRemove(prevId, out var prev))
+                // it stays listed until it ends (its finally removes it): a reset waits for it
+                // (issue #55 item 197)
+                if (prevId != null && _sessions.TryGetValue(prevId, out var prev))
                 {
                     // Cancel, do not dispose: the superseded search disposes its own CTS.
                     try { prev.Cts.Cancel(); } catch (ObjectDisposedException) { }

@@ -229,7 +229,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             });
 
             onStage?.Invoke("enrich");
-            FetchPassingBookIds(corpus, results, built);
+            SetPassingBookIds(results, built);
 
             var passing = new List<FtsHit>(results.Count);
             var seeded = new List<int>();   // indexes into results of the hits to seed
@@ -272,21 +272,15 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         }
 
         /// <summary>
-        /// The book id of every hit of the batch that passed the locate, read in one query
-        /// (<see cref="SeforimDbFtsCorpus.FetchPlacements"/>) and set on the hits. A line with
-        /// no `line` row keeps book id 0.
+        /// The book id of every hit of the batch that passed the locate: the one the engine
+        /// returned with the hit (the index's book id, a virtual notes book's encoded id as
+        /// <see cref="SeforimDbFtsCorpus.FetchPlacements"/> gives it), no database read (issue #55
+        /// item 201).
         /// </summary>
-        private static void FetchPassingBookIds(
-            Func<SeforimDbFtsCorpus> corpus, IReadOnlyList<SearchResult> results, FtsHit?[] built)
+        private static void SetPassingBookIds(IReadOnlyList<SearchResult> results, FtsHit?[] built)
         {
-            var passingIds = new List<long>(results.Count);
             for (int i = 0; i < built.Length; i++)
-                if (built[i] != null) passingIds.Add(results[i].LineId);
-            if (passingIds.Count == 0) return;
-
-            var byId = corpus().FetchPlacements(passingIds);
-            foreach (var hit in built)
-                if (hit != null && byId.TryGetValue(hit.LineId, out var at)) hit.BookId = at.BookId;
+                if (built[i] is { } hit) hit.BookId = results[i].Placement.BookId;
         }
 
         /// <summary>

@@ -582,7 +582,22 @@ namespace KitveiHakodesh.Search.Native
 
         /// <summary>A view of an index the engine owns elsewhere (a user index's own handle):
         /// never closed from here.</summary>
-        internal IndexHandle(IntPtr borrowed) : base(IntPtr.Zero, false) { SetHandle(borrowed); }
+        internal IndexHandle(IntPtr borrowed) : base(IntPtr.Zero, false) { SetHandle(borrowed); _borrowed = true; }
+
+        private readonly bool _borrowed;
+        private readonly System.Threading.ManualResetEventSlim _released = new System.Threading.ManualResetEventSlim(false);
+
+        /// <summary>After <c>Dispose</c>: waits until the release ran (it runs on the thread whose
+        /// native call held the handle last, when that call returns). Returns at once for a
+        /// borrowed view or a handle that was never valid (no release runs for them). Never call
+        /// it from inside a native call on this handle (a callback): it would wait for itself.</summary>
+        internal void WaitReleased()
+        {
+            if (_borrowed || handle == IntPtr.Zero && !_releaseStarted) return;
+            _released.Wait();
+        }
+
+        private volatile bool _releaseStarted;
 
         /// <summary>A view of the index a <see cref="SharedIndexHandle"/> owns: it holds a reference
         /// on <paramref name="owner"/> while it lives, so the shared index is closed only after this
@@ -604,11 +619,16 @@ namespace KitveiHakodesh.Search.Native
 
         protected override bool ReleaseHandle()
         {
-            // a shared index's view: the owner closes the index once this reference goes
-            if (_owner != null) { _owner.DangerousRelease(); return true; }
-            if (WaitOnRelease) NativeMethods.se_index_close_wait(handle);
-            else NativeMethods.se_index_close(handle);
-            return true;
+            _releaseStarted = true;
+            try
+            {
+                // a shared index's view: the owner closes the index once this reference goes
+                if (_owner != null) { _owner.DangerousRelease(); return true; }
+                if (WaitOnRelease) NativeMethods.se_index_close_wait(handle);
+                else NativeMethods.se_index_close(handle);
+                return true;
+            }
+            finally { _released.Set(); }
         }
     }
 

@@ -741,6 +741,9 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         private static readonly object Gate = new object();
         private static long _nextUid = 1;
         private static readonly Dictionary<long, List<(long Uid, string Path)>> Pool = new Dictionary<long, List<(long, string)>>();
+        /// <summary>The numbers each open index holds in <see cref="Pool"/>: a sync or drop of one
+        /// index touches its own numbers only, not those of every open index (issue #55 item 209).</summary>
+        private static readonly Dictionary<long, HashSet<long>> ByUid = new Dictionary<long, HashSet<long>>();
 
         public static long Register(UserSpaceIndex index)
         {
@@ -764,7 +767,14 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             {
                 if (!Pool.TryGetValue(no, out var v)) Pool[no] = v = new List<(long, string)>();
                 if (!v.Any(e => e.Uid == uid && e.Path == path)) v.Add((uid, path));
+                Held(uid).Add(no);
             }
+        }
+
+        private static HashSet<long> Held(long uid)
+        {
+            if (!ByUid.TryGetValue(uid, out var held)) ByUid[uid] = held = new HashSet<long>();
+            return held;
         }
 
         /// <summary>Replaces everything <paramref name="uid"/> holds with the registry's documents.</summary>
@@ -781,22 +791,25 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         private static void SyncLocked(long uid, Registry reg)
         {
             DropLocked(uid);
+            var held = Held(uid);
             foreach (var kv in reg.Docs)
             {
                 if (!Pool.TryGetValue(kv.Value.No, out var v)) Pool[kv.Value.No] = v = new List<(long, string)>();
                 v.Add((uid, kv.Key));
+                held.Add(kv.Value.No);
             }
         }
 
         private static void DropLocked(long uid)
         {
-            var empty = new List<long>();
-            foreach (var kv in Pool)
+            if (!ByUid.TryGetValue(uid, out var held)) return;
+            ByUid.Remove(uid);
+            foreach (long no in held)
             {
-                kv.Value.RemoveAll(e => e.Uid == uid);
-                if (kv.Value.Count == 0) empty.Add(kv.Key);
+                if (!Pool.TryGetValue(no, out var v)) continue;
+                v.RemoveAll(e => e.Uid == uid);
+                if (v.Count == 0) Pool.Remove(no);
             }
-            foreach (long k in empty) Pool.Remove(k);
         }
     }
 }

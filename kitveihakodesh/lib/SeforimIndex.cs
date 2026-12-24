@@ -155,6 +155,21 @@ namespace KitveiHakodesh.Search
                 return NativeMethods.se_index_exists(d, (UIntPtr)dir.Length) == 1;
         }
 
+        private int _positions = -1;
+
+        /// <summary>Whether the index was built with positions: a build option fixed for the index,
+        /// read once per handle (<see cref="GetInfo"/> reads the metadata from disk on every call;
+        /// issue #55 item 200).</summary>
+        public bool HasPositions
+        {
+            get
+            {
+                int p = Volatile.Read(ref _positions);
+                if (p < 0) Volatile.Write(ref _positions, p = GetInfo().Positions ? 1 : 0);
+                return p == 1;
+            }
+        }
+
         /// <summary>Line count, build options and the last committed payload.</summary>
         public IndexInfo GetInfo()
         {
@@ -524,6 +539,9 @@ namespace KitveiHakodesh.Search
         {
             _handle.WaitOnRelease = true;
             _handle.Dispose();
+            // a native call on another thread still holds the handle: the close runs when it
+            // returns; wait for it, so no file changes after this returns (issue #55 item 204)
+            _handle.WaitReleased();
         }
     }
 

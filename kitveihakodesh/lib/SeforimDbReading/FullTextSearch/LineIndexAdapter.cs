@@ -185,7 +185,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // An index with positions decides every hit AND its window during the search
             // (issue #21): keep the window as a word-level descriptor, so no text is read here;
             // the page finishes it with the text of the rows it shows.
-            bool positions = Engine().GetInfo().Positions;
+            bool positions = Engine().HasPositions;
             request.WordWindows = positions;
             // Resume (FtsLib's afterPosition: rowid > position, 0 = from the start). FtsLib's
             // positions start at 1 and the engine's at 0 (same order), so FtsLib's position p
@@ -197,17 +197,23 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // last batch after the loop ends), as FtsLib's results carried their own
             // prepared state. The native session is freed when the last result holding
             // it is collected (SafeHandle).
-            var session = new SearchSessionRef(Engine().Search(request)); // no ct: the session outlives the enumeration (FtsLib-shaped locates never throw)
+            // Streamed (issue #55 item 198): the first batch goes out once its hits are decided,
+            // not when every hit is, and cancelling ct stops the search (a superseded one ends).
+            // A cancelled search's later locates throw OperationCanceledException, which the
+            // callers that pass a token treat as the cancel it is.
+            var session = new SearchSessionRef(Engine().SearchStreaming(request, ct));
             using var corpus = _openCorpus();
             batchSizeAt ??= _ => 256;
 
             long offset = 0;
             int batchIndex = 0;
             bool firstFetch = true;
-            while (offset < session.Session.HitCount)
+            while (true)
             {
                 ct.ThrowIfCancellationRequested();
                 int size = batchSizeAt(batchIndex++);
+                if (offset + size > session.Session.HitCount) session.Session.Pull(offset + size);
+                if (offset >= session.Session.HitCount) break;
                 PlacedHit[] hits = session.Session.GetHits(offset, size);
                 long first = offset;
                 offset += hits.Length;
@@ -484,6 +490,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                                     int linesPerCommit, long heapBytes, long maxLines)
         {
             string fingerprint = _source.ContentFingerprint(IndexFormatVersion);
+            // the per-book record the last commit stores (issue #55 item 192)
+            _buildBooks = CurrentBooksRecord();
             var state = ReadBuildState();
             if (state != null && state.Fingerprint == fingerprint && state.Complete)
             {
@@ -519,6 +527,14 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                          System.Diagnostics.Stopwatch.StartNew());
             }
         }
+
+        /// <summary>The current build's per-book record (see <see cref="CurrentBooksRecord"/>).</summary>
+        private string? _buildBooks;
+
+        /// <summary>Called after each commit of a build with the lines committed so far: from the
+        /// first one on, searches see the committed lines (issue #55 item 194: ready once a commit
+        /// lands, not at the first progress report).</summary>
+        public Action<long>? OnCommit { get; set; }
 
         /// <summary>Lines per commit of a full build (see <see cref="BuildLines"/>).</summary>
         public const int DefaultLinesPerCommit = 1_000_000;
@@ -619,6 +635,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 if (++sinceCommit >= linesPerCommit)
                 {
                     writer.Commit(state.Serialize());
+                    OnCommit?.Invoke(state.LinesDone);
                     sinceCommit = 0;
                     onProgress?.Invoke(state.LinesDone, state.TotalLines);
                 }
@@ -630,7 +647,11 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 throw new IndexNoLongerMatchesCorpusException($"the corpus has fewer than {state.LinesDone} lines");
 
             state.Complete = !capped;
+            // a complete build records each book's hash: a later database change updates only
+            // the changed books (UpdateChangedBooks), never a wipe and full rebuild
+            if (state.Complete) { state.Books = _buildBooks; state.Pending = null; }
             writer.Commit(state.Serialize());
+            OnCommit?.Invoke(state.LinesDone);
             onProgress?.Invoke(state.LinesDone, state.TotalLines);
             Stage("indexing (read DB + tokenize + write segments + commits)", stage);
 
@@ -640,8 +661,13 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // over 37 segments).
             if (state.Complete)
             {
+                // a cancel asked by now stops here (issue #55 item 199): the index is complete;
+                // its next open merges it in the background and the sidecar repair rebuilds the
+                // sidecar. A merge or sidecar build already running is not interrupted.
+                ct.ThrowIfCancellationRequested();
                 writer.MergeAndClose();
                 Stage("merge into one segment", stage);
+                ct.ThrowIfCancellationRequested();
                 BuildFmSidecarReported(stage);
             }
         }

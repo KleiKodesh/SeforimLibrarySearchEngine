@@ -86,7 +86,7 @@ namespace KitveiHakodesh.Search
             return this;
         }
 
-        /// <summary>Hits [<paramref name="offset"/>, offset+count), in the search's order (SearchOptions.Order; catalog by default).</summary>
+        /// <summary>Hits [<paramref name="offset"/>, offset+count), in the search's order (the request's <c>order</c>; catalog by default).</summary>
         public PlacedHit[] GetHits(long offset, int count)
         {
             if (count <= 0 || offset >= HitCount) return Array.Empty<PlacedHit>();

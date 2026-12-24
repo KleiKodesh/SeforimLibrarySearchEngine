@@ -267,6 +267,47 @@ String _collapsed(List<int> r) {
   return out.toString();
 }
 
+/// Otzaria 7.6.2's line hash (otzaria_search_engine e5b040a `line_dedup_hash`
+/// over `normalize_line_for_indexing`'s plain text), the key of its
+/// identical-text grouping: FNV-1a 64 over the line's letters and digits
+/// (Unicode alphanumerics lower-cased; Hebrew letters as they are) after
+/// its HTML is stripped, presentation forms folded and points / cantillation
+/// dropped; spaces, punctuation and other signs take no part, so editions
+/// that differ only in them get the same hash. 0 ("no hash", never grouped)
+/// under 12 Hebrew letters; never 0 otherwise.
+int lineDedupHash(String text) {
+  var h = _fnvOffset;
+  var letters = 0;
+  void feed(List<int> bytes) {
+    for (final b in bytes) {
+      h = (h ^ b) * _fnvPrime; // wraps mod 2^64 on the VM
+    }
+  }
+
+  void char(int c) {
+    if (c >= 0x05D0 && c <= 0x05EA) {
+      letters++;
+      feed(utf8.encode(String.fromCharCode(c)));
+    } else if (c < 0x80) {
+      if (_isAsciiAlnum(c)) feed([c >= 0x41 && c <= 0x5A ? c + 0x20 : c]);
+    } else {
+      final s = String.fromCharCode(c);
+      if (_alphanumeric.hasMatch(s)) feed(utf8.encode(s.toLowerCase()));
+    }
+  }
+
+  for (final c in _stripHtml(text.runes.toList())) {
+    for (final x in _presentationForms[c] ?? [c]) {
+      if (!_isAttachedMark(x)) char(x);
+    }
+  }
+  if (letters < 12) return 0;
+  return h == 0 ? 1 : h;
+}
+
+/// Rust `char::is_alphanumeric`: Unicode Alphabetic or Numeric.
+final _alphanumeric = RegExp(r'^[\p{Alphabetic}\p{N}]$', unicode: true);
+
 // -- Otzaria hebrew_query.rs ports --
 
 /// Otzaria `normalize_pdf_text_for_indexing`: HTML stripped (block tags and

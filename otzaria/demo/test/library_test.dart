@@ -236,6 +236,28 @@ void main() {
       expect({for (final h in sigma) h.text: h.reference}, {'sigma cover': 'Doc, עמוד 1', 'sigma here': 'Doc, Part, עמוד 2'});
       expect(sigma.firstWhere((h) => h.text == 'sigma here').userSource!.reference, 'Doc, Part, עמוד 2');
       expect(headingTrailReference(['<h2>a</h2>', '<h3>b</h3>', '<h2>c</h2>', 'x', '<h3> d </h3>']), 'c, x, d');
+      // identical text (Otzaria 7.6.2's line hash): the same line in other
+      // documents merges, points / punctuation / tags aside; a short line or a
+      // different one stays alone; pages and the offset count groups
+      await lib.updateUserDocuments(put: [
+        UserDocuments.fromText('c:/id1.txt', 'tau amar rabbi yochanan\nאמר רבי יוחנן משום רבי שמעון tau\ntau short'),
+        UserDocuments.fromText('c:/id2.txt', '<b>אָמַר</b> רַבִּי יוֹחָנָן, מִשּׁוּם רבי שמעון: tau\ntau short'),
+        UserDocuments.fromText('c:/id3.txt', 'אמר רבי יוחנן משום רבי שמעון בן tau'),
+      ]);
+      Future<List<ResultPage>> tau({int offset = 0, int pageSize = 50}) => lib
+          .search(SearchOptions(terms: ftsTerms('tau'), sources: SearchSources.peers),
+              grouping: Grouping.identicalText, offset: offset, pageSize: pageSize, withCounts: true)
+          .toList();
+      final idPages = await tau();
+      final idGroups = [for (final p in idPages) ...p.results];
+      expect(idPages.last.groupCount, 5); // the merged pair, id3's line, two short lines, id1's first line
+      final merged = idGroups.firstWhere((h) => h.groupSize == 2);
+      expect({merged.userSource!.key, merged.siblings.single.userSource!.key}, {'c:/id1.txt', 'c:/id2.txt'});
+      expect(idGroups.where((h) => h.text == 'tau short').length, 2); // too short for a hash: never merged
+      expect(idPages.last.counts!.total, 6);
+      final paged = await tau(offset: 1, pageSize: 1);
+      expect([for (final p in paged) ...p.results].map((h) => h.lineId), idGroups.skip(1).map((h) => h.lineId));
+      expect(paged.last.groupCount, 5);
       final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.own)).toList()) ...p.results];
       expect(libOnly, isEmpty);
       await lib.updateUserDocuments(delete: ['c:/notes.txt'], threads: 1, lowPriority: true); // economy mode

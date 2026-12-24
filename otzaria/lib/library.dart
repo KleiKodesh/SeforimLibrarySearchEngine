@@ -503,7 +503,8 @@ final class SeforimLibrary {
         _referenceStyle[s] = options.hitReference;
         if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
         if (grouping != null) {
-          if (options.lineRegex != null) {
+          // identical text spans books: a book's groups are never final before the end
+          if (options.lineRegex != null && grouping == Grouping.sameSection) {
             await _groupedLines(
                 s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped, token,
                 () async {
@@ -830,6 +831,31 @@ final class SeforimLibrary {
     return sections;
   }
 
+  /// Each line's [lineDedupHash] (identical-text grouping): its text as the
+  /// source holds it (as Otzaria 7.6.2 hashed the line it indexed; a user
+  /// line's stored text; none: 0), read in chunks of 2048 for these lines
+  /// only; only the keys are kept.
+  Future<Map<int, int>> _textKeys(List<int> ids) async {
+    final out = <int, int>{};
+    for (var at = 0; at < ids.length; at += 2048) {
+      final chunk = ids.sublist(at, at + 2048 < ids.length ? at + 2048 : ids.length);
+      final user = [for (final id in chunk) if (_isUser(id)) id];
+      final lib = [for (final id in chunk) if (!_isUser(id)) id];
+      if (lib.isNotEmpty) {
+        for (final MapEntry(:key, :value) in (await source.lineTexts(lib)).entries) {
+          out[key] = lineDedupHash(value);
+        }
+      }
+      if (user.isNotEmpty) {
+        final t = await userLineTexts(user);
+        for (var i = 0; i < user.length; i++) {
+          if (t[i] case final x?) out[user[i]] = lineDedupHash(x);
+        }
+      }
+    }
+    return out;
+  }
+
   /// Otzaria's grouping, by the host over every hit (grouping.dart): groups
   /// in the order of their first hit; [offset] / [limit] count groups; each
   /// representative is a ready hit with its group size and siblings.
@@ -875,8 +901,11 @@ final class SeforimLibrary {
         }
       }
     }
+    final textKeys = grouping == Grouping.identicalText ? await _textKeys(ids) : const <int, int>{};
     final groups = groupInOrder<PlacedHit>(
-        all, (h) => groupKey(grouping, tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId));
+        all,
+        (h) => groupKey(grouping,
+            tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId, textKey: textKeys[h.lineId] ?? 0));
     final counts = withCounts ? await _exactCounts(s) : null;
     final end = limit > 0 && offset + limit < groups.length ? offset + limit : groups.length;
     final titles = await bookTitles();

@@ -2739,7 +2739,7 @@ fn scoped_searches_read_each_segments_books_once() {
     let text = format!("{XB} {XF} {XA}");
     let books = Some(vec![2, 90, 91]);
     let word = SearchOptions { books: books.clone(), cap_in_scope: true, ..ftslib_query_syntax::opts_plain(XA) };
-    let line = SearchOptions { books, line_regex: Some(format!("/{XB} {XF}/")), ..Default::default() };
+    let line = SearchOptions { books, line_regex: Some(format!("/{XB} .* {XA}/")), ..Default::default() };
     let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
     let open = |i: usize| LineIndex::create_sample(dirs[i].path(), IndexOptions::default()).unwrap();
     let run = |from: u64, n: u64, book: u64| (from..from + n).map(|i| xline(i, book, &text, false)).collect::<Vec<_>>();

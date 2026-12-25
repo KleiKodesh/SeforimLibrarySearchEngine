@@ -711,6 +711,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
     ///
     /// Safe to read from any thread while a commit applies its changes.
     /// </summary>
+    internal sealed class Registry
+    {
         internal sealed class Entry
         {
             public bool Stored = true;

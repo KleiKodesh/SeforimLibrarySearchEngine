@@ -1936,6 +1936,9 @@ way: every query, collector and statistic sees one index with more segments.
     "alternatives":["<w3>"]}],"grammar_prefixes":true}`.
   - The low-level `SearchRequest` (slots built by the caller) stays, for
     tests and special hosts; `SearchOptions` lowers to it.
+  - A request with none of `terms`, `groups`, `line_regex` and `phrase_alternatives` (e.g. the
+    `query` string removed in ABI 48) is an error over the C ABI, not a search with no hits;
+    `"terms": []` (nothing typed) finds nothing.
 - **Query groups** (the low-level slots): word (with options), wildcard,
   grammar (`%`), fuzzy (distance 1–3, FtsLib's range), and OR of
   alternatives.
@@ -3614,6 +3617,11 @@ as an edit, while every other query kind treats the quote as transparent
 under ignore-gershayim. Fixed (fuzzy `ignore_quotes`); see the comparison
 report for the current numbers.
 
+Two of our named differences below (a `*` of any length, a word ending at a breaking
+tag's `<`) are applied to the FtsLib baseline itself
+(`dev/ftslib-parity/ftslib-named-differences.patch`, put on by `run-all.sh` in its own
+worktree), so everything else is still compared exactly, with no rule that lets a difference through.
+
 The larger set (`dev/ftslib-parity/queries-large.txt`, 58 queries: every query
 kind, quoted words, distances, OR groups, long phrases), first 20,000 hits
 per query, gave 48/58 identical on both index flavours. Every difference was
@@ -3682,7 +3690,8 @@ every differing query.
   terms: FtsLib parity breaks on purpose for such patterns (identical for
   patterns within FtsLib's limits, unless the cap cuts differently because
   longer forms now compete). Only a pattern with no required letter is
-  rejected.
+  rejected. For a word with one `*`, or one at each end, the cap never drops a
+  term FtsLib finds: it keeps the shortest, and FtsLib's are the shorter ones.
 - **Word-tightest window on an index with positions** (issue #21, the
   user's decision): the snippet window (and the occurrence a distance
   filter reads) is the one spanning the fewest word positions, the earliest
@@ -3716,10 +3725,15 @@ every differing query.
   match a term by its quote-free form unless `exact_quotes` is set (Otzaria's
   `QuoteTransparent`); in FtsLib mode that is FtsLib's own behaviour, since
   its index stored only quote-free terms (parity queries רמבם, רשי, זל).
-- **Mark spans can contain tags.** A word that ends at a block tag (heading,
-  `<br>`, …) has its mark run up to that tag's `>`, e.g. `בראשית</h1`. This is
-  FtsLib's span exactly: its scanner flushes the word at the `>`. Renderers
-  must strip tags inside a mark, as the KitveiHakodesh page does.
+- **A word ends at a breaking tag's `<`** (ABI 93; `tokenizer.rs scan_until`): a
+  word a breaking tag ends (heading, `<br>`, `<sup class="footnote-marker">`, ...)
+  has its mark run up to the tag's `<`. FtsLib's scanner flushes the word at the
+  `>`, so its mark takes in the tag without its `>` (`</h1`; 28 characters more
+  before a footnote marker), a highlight that cuts the tag in two. The snippet's end moves with
+  its last word, and because FtsLib's window is the one of fewest UTF-16 units,
+  the longer word can make it pick another window. Terms, positions, hits and
+  order are the same. Inline tags inside or right after a word stay inside its
+  mark in both; renderers strip them, as the KitveiHakodesh page does.
 - **`%word`** uses FtsLib's GrammarExpander tables (34 prefixes / 32
   suffixes). The Otzaria prefix/suffix options are separate walk options.
 - **Ketiv/qere expansion** (`expandKetiv`) is replaced by the Otzaria walk

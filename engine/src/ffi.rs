@@ -2855,20 +2855,36 @@ pub unsafe fn in_value_or_default<T: serde::de::DeserializeOwned + Default>(ptr:
     }
 }
 
-/// Whether a search request carries `"terms"` (the
-/// [`SearchOptions`] form) or neither (the low-level [`SearchRequest`]); read
-/// in the wire format, no value tree built.
-fn has_query_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+/// Marks a key as present whatever its value; read in the wire format, no
+/// value tree built.
+fn has_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     <serde::de::IgnoredAny as serde::Deserialize>::deserialize(d)?;
     Ok(true)
 }
 
-/// Whether a request has `"terms"` (the [`SearchOptions`] form); public for its wire test.
+/// What a search request says to search: `"terms"` (the [`SearchOptions`]
+/// form), or one of the low-level [`SearchRequest`]'s own keys; public for its
+/// wire test.
 #[doc(hidden)]
 #[derive(serde::Deserialize)]
 pub struct QueryProbe {
-    #[serde(default, deserialize_with = "has_query_key")]
+    #[serde(default, deserialize_with = "has_key")]
     pub terms: bool,
+    #[serde(default, deserialize_with = "has_key")]
+    pub groups: bool,
+    #[serde(default, deserialize_with = "has_key")]
+    pub line_regex: bool,
+    #[serde(default, deserialize_with = "has_key")]
+    pub phrase_alternatives: bool,
+}
+
+impl QueryProbe {
+    /// The request names something to search. One that does not (the removed
+    /// `"query"` string, a misspelled key) is an error, never a search with
+    /// no hits.
+    fn searches(&self) -> bool {
+        self.terms || self.groups || self.line_regex || self.phrase_alternatives
+    }
 }
 
 /// A search request read in the wire format (`se_search*`): the
@@ -2889,6 +2905,9 @@ unsafe fn search_input(ptr: *const u8, len: usize) -> Result<SearchInput, String
         return Ok(SearchInput::Options(options));
     }
     let probe: QueryProbe = in_value(ptr, len)?;
+    if !probe.searches() {
+        return Err("the search request has nothing to search: send \"terms\" (the words with their flags)".to_string());
+    }
     Ok(if probe.terms { SearchInput::Options(in_value(ptr, len)?) } else { SearchInput::Request(in_value(ptr, len)?) })
 }
 

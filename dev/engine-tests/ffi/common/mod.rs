@@ -136,6 +136,20 @@ pub fn round_trip(msgpack: bool) {
         let bad = enc(msgpack, &json!({"terms": [{"text": "alpha", "fuzzy_distance": "nine"}]}));
         assert!(se_search_count(lib, bad.as_ptr(), bad.len(), ptr::null()).is_null());
 
+        // a request naming nothing to search is an error, not zero hits (the "query" string is no key)
+        for nothing in [json!({"query": "beta"}), json!({"same_section": true}), json!({})] {
+            let bad = enc(msgpack, &nothing);
+            assert!(se_search(lib, bad.as_ptr(), bad.len()).is_null(), "{nothing}");
+            assert!(CStr::from_ptr(se_last_error()).to_string_lossy().contains("nothing to search"), "{nothing}");
+            assert!(se_search_count(lib, bad.as_ptr(), bad.len(), ptr::null()).is_null(), "{nothing}");
+        }
+        // no words typed is a search with no hits
+        let empty = enc(msgpack, &json!({"terms": []}));
+        let r = se_search(lib, empty.as_ptr(), empty.len());
+        assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_search_hit_count(r), 0);
+        se_search_close(r);
+
         // the low-level request form (no "terms")
         let req = enc(msgpack, &json!({"groups": [{"kind": "word", "word": "beta", "options": {}}], "max_word_distance": null}));
         let r = se_search(lib, req.as_ptr(), req.len());

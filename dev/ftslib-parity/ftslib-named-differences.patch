@@ -1,0 +1,41 @@
+FtsLib with the two named, deliberate differences of ENGINE-REFERENCE.md "Differences from FtsLib"
+applied, so the parity check compares everything else exactly and allows no difference by rule:
+1. HtmlWordScanner: a word a breaking tag ends ends at the tag's '<', not at its '>'.
+2. HebrewWildcardExpander: a '*' matches any number of letters (FtsLib: 3 leading, 4 trailing).
+Terms and positions are the same, so the FtsLib index is too. Applied by run-all.sh to its own
+worktree of KITVEI_REF.
+
+diff --git a/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Search/HebrewWildcardExpander.cs b/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Search/HebrewWildcardExpander.cs
+index eb10758..4bda7b5 100644
+--- a/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Search/HebrewWildcardExpander.cs
++++ b/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Search/HebrewWildcardExpander.cs
+@@ -61,14 +61,14 @@ namespace FtsLib.Search
+         /// Maximum characters the leading '*' of a suffix wildcard (*abc) may match.
+         /// Hebrew/Aramaic prefixes stack to at most 3 chars (e.g. וּמִבְּ = vav+mem+bet).
+         /// </summary>
+-        public const int MaxPrefixWildcardChars = 3;
++        public const int MaxPrefixWildcardChars = 100000;
+ 
+         /// <summary>
+         /// Maximum characters the trailing '*' of a prefix wildcard (abc*) may match.
+         /// Hebrew pronominal suffixes reach at most 4 chars (e.g. יהֶם, יכֶם, יהֶן).
+         /// Verb conjugation suffixes top out at 3 chars (תֶּם, תֶּן), so 4 is the safe cap.
+         /// </summary>
+-        public const int MaxSuffixWildcardChars = 4;
++        public const int MaxSuffixWildcardChars = 100000;
+ 
+         /// <summary>
+         /// Maximum number of '?' operators allowed in a single pattern.
+diff --git a/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Tokenization/HtmlWordScanner.cs b/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Tokenization/HtmlWordScanner.cs
+index 9a2e0a4..de002f2 100644
+--- a/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Tokenization/HtmlWordScanner.cs
++++ b/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/Tokenization/HtmlWordScanner.cs
+@@ -145,7 +145,7 @@ namespace FtsLib.Tokenization
+                         }
+                         else breaks = HtmlBlockTags.IsWordBreakTag(_tagName, tagLen);
+                         if (breaks)
+-                            Element(' ', i, visible);
++                            Element(' ', tagLt, visible);
+                         inTag = false;
+                         tagLen = 0;
+                     }

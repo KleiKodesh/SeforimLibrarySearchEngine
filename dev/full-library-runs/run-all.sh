@@ -70,21 +70,25 @@ IDX_MARKS="${IDX_MARKS:-$OUT_DIR/indexes/ours-marks}"
 IDX_FTSLIB="${IDX_FTSLIB:-$OUT_DIR/indexes/ftslib}"
 IDX_OTZARIA="${IDX_OTZARIA:-$OUT_DIR/indexes/otzaria}"
 KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
-# FtsLib baseline = KITVEI_REF (full-library.env: the last KitveiHakodesh commit on SQLite FTS5).
+# FtsLib baseline = KITVEI_REF (full-library.env: the last KitveiHakodesh commit on SQLite FTS5) with our
+# named differences applied (the patch says which), so compare.py needs no rule for them. Always a
+# worktree of our own under OUT_DIR: the KitveiHakodesh checkout itself is never changed.
+FTS_PATCH="$ROOT/dev/ftslib-parity/ftslib-named-differences.patch"
 if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
   kfail() { echo "KITVEI_REF: $1 failed (KitveiHakodesh at $KITVEI_REF)" >&2; exit 1; }
   # git gets native paths: MSYS path conversion is off on Windows (above)
   KHS_REPO="$(git -C "$(wp "$KITVEI_DIR")" rev-parse --show-toplevel 2>&1)" || kfail "finding the KitveiHakodesh git repo ($KITVEI_DIR: $KHS_REPO)"
   git -C "$KHS_REPO" cat-file -e "$KITVEI_REF^{commit}" 2>/dev/null || git -C "$KHS_REPO" fetch -q origin "$KITVEI_REF" || kfail "fetch"
   KITVEI_REF="$(git -C "$KHS_REPO" rev-parse "$KITVEI_REF^{commit}")" || kfail "resolving the commit"
-  if [ "$(git -C "$KHS_REPO" rev-parse HEAD)" != "$KITVEI_REF" ]; then
-    KHS_WT="$OUT_DIR/kitvei-fts5"
-    if [ "$(git -C "$(wp "$KHS_WT")" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
-      rm -rf "$KHS_WT" || kfail "removing the old worktree"; git -C "$KHS_REPO" worktree prune
-      git -C "$KHS_REPO" worktree add -q --detach "$(wp "$KHS_WT")" "$KITVEI_REF" || kfail "worktree add"
-    fi
-    KITVEI_DIR="$KHS_WT/KitveiHakodesh"
+  KHS_WT="$OUT_DIR/kitvei-fts5"
+  if [ "$(git -C "$(wp "$KHS_WT")" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
+    rm -rf "$KHS_WT" || kfail "removing the old worktree"; git -C "$KHS_REPO" worktree prune
+    git -C "$KHS_REPO" worktree add -q --detach "$(wp "$KHS_WT")" "$KITVEI_REF" || kfail "worktree add"
   fi
+  if ! git -C "$(wp "$KHS_WT")" apply -R --check "$(wp "$FTS_PATCH")" 2>/dev/null; then # not applied yet
+    git -C "$(wp "$KHS_WT")" checkout -q -- . && git -C "$(wp "$KHS_WT")" apply "$(wp "$FTS_PATCH")" || kfail "applying $FTS_PATCH"
+  fi
+  KITVEI_DIR="$KHS_WT/KitveiHakodesh"
 fi
 
 NATIVE="$ROOT/target/release/$LIB"

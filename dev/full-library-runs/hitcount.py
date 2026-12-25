@@ -10,6 +10,8 @@ proximity with gaps = the distance (1000 when none) and cross_line; `w~k` fuzzy 
 ignore_quotes), writes <results dir>/hc/ours-<set>.json and <results dir>/otz-hitcount.json
 (read by dev/full-library-runs/benchmark_results_report.py). Rows with a difference take the hand
 classification from hitcount-classes.json when present, else "unclassified".
+Exit 1 on an engine error, on a query with no hits of ours where Otzaria has some (class "failed",
+whatever its hand classification says), and when nothing was compared.
 ASCII output only.
 """
 import ctypes as C, json, sqlite3, sys, time
@@ -17,6 +19,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "dev/ftslib-parity"))
+from ftslib_query import terms  # noqa: E402
 SETS = ("large", "words", "rules")
 
 
@@ -49,11 +53,22 @@ def translate(q, d):  # mirrors otzaria_search_timing.translate
     if any(c in q for c in "*?%|") or q.startswith('"') or '" ' in q:
         return None
     if "~" in q:
-        return {"query": q, "ignore_quotes": True} if len(w) == 1 else None
+        return {"terms": terms(q), "ignore_quotes": True} if len(w) == 1 else None
     if len(w) == 1 and not d:
-        return {"query": q}
+        return {"terms": terms(q)}
     gap = int(d) if d else 1000
-    return {"query": q, "proximity": {"mode": "ordered", "gaps": [gap] * (len(w) - 1)}, "cross_line": True}
+    return {"terms": terms(q), "proximity": {"mode": "ordered", "gaps": [gap] * (len(w) - 1)}, "cross_line": True}
+
+
+def hit_count(d, ix, req):
+    """Every hit of `req`; an engine error raises."""
+    js = json.dumps(req, ensure_ascii=False).encode()
+    s = d.se_search(ix, js, len(js))
+    if not s:
+        raise RuntimeError((d.se_last_error() or b"").decode("utf-8", "replace").encode("ascii", "replace").decode())
+    n = d.se_search_hit_count(s)
+    d.se_search_close(s)
+    return n
 
 
 def main(lib, index, out, db=None):
@@ -68,6 +83,7 @@ def main(lib, index, out, db=None):
         books = [r[0] for r in con.execute("SELECT id FROM book")]
     cls = json.loads((HERE / "hitcount-classes.json").read_text(encoding="utf-8"))
     res = {"method": cls["method"], "notes": cls["notes"], "sets": {}}
+    bad = []
     for st in SETS:
         rep = out / f"sb-{st}-otz" / "search-report.json"
         if not rep.exists():
@@ -84,22 +100,20 @@ def main(lib, index, out, db=None):
             req = translate(reduce_paired(dll, q), d.strip())
             if req is None:
                 continue
-            js = json.dumps(req, ensure_ascii=False).encode()
             t0 = time.perf_counter()
-            s = dll.se_search(ix, js, len(js))
-            if not s:
-                e = dll.se_last_error() or b""
-                print(f"{st} q{n}: error: " + e.decode("utf-8", "replace").encode("ascii", "replace").decode(), flush=True); continue
-            h = dll.se_search_hit_count(s); dll.se_search_close(s)
+            try:
+                h = hit_count(dll, ix, req)
+                hb = hit_count(dll, ix, dict(req, books=books)) if books is not None else None
+            except RuntimeError as e:
+                print(f"{st} q{n}: error: {e}", flush=True)
+                bad.append(f"{st}:{n} engine error")
+                continue
             ours[n] = h
             diff = h - r["hits"]
-            hb = None
-            if books is not None:
-                jb = json.dumps(dict(req, books=books), ensure_ascii=False).encode()
-                sb = dll.se_search(ix, jb, len(jb))
-                if sb:
-                    hb = dll.se_search_hit_count(sb); dll.se_search_close(sb)
-            if diff == 0:
+            if h == 0 and r["hits"]:
+                c, why = "failed", "no hits of ours where Otzaria has some"
+                bad.append(f"{st}:{n} no hits, Otzaria {r['hits']}")
+            elif diff == 0:
                 c, why = "equal", "same count"
             elif hb == r["hits"]:
                 c, why = "notes", "only footnote lines (virtual notes books, issue #13; Otzaria does not index them)"
@@ -115,7 +129,11 @@ def main(lib, index, out, db=None):
         res["sets"][st] = rows
     (out / "otz-hitcount.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print("wrote", out / "otz-hitcount.json")
+    if not any(r["ours"] for rows in res["sets"].values() for r in rows):
+        bad.append("nothing compared")
+    print("failures: " + (", ".join(bad) or "none"))
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    sys.exit(main(*sys.argv[1:5]))

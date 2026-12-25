@@ -10,7 +10,8 @@ line's notes into the line), and prints:
   ours raw / ours distinct parent lines / Otzaria / both / ours-only / otz-only, and how many of our
   hits are notes lines whose parent is also hit (Otzaria counts that line once);
   per side, sampled line ids with per-line features: has notes, tags, quotes, maqaf, length.
-The out json keeps every differing line id per row."""
+The out json keeps every differing line id per row. Exit 1 on an engine error, an Otzaria driver error, or a
+row with no hits of ours where Otzaria has some."""
 import ctypes as C, json, re, sqlite3, subprocess, sys
 from pathlib import Path
 
@@ -94,6 +95,7 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
     T = Texts(db)
     rows = json.loads(Path(hc).read_text(encoding="utf-8"))["sets"]
     res = []
+    bad = []
     offset = None
     for st, rs in rows.items():
         qs = [l for l in (ROOT / f"dev/ftslib-parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
@@ -134,8 +136,11 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
                 if rows < OTZ_PAGE or (m and off >= int(m.group(1))):
                     break
             if failed:
+                bad.append(f"{key} driver error")
                 continue
             ours_raw = ours_hits(d, ix, req)
+            if segs and not ours_raw:
+                bad.append(f"{key} no hits of ours")
             parent = lambda x: ((x - R) >> 16) if x >= R else x
             ours = set(parent(x) for x in ours_raw)
             if offset is None and segs:
@@ -179,7 +184,8 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
                             unmapped=miss, ours_only=oo, otz_only=zo,
                             ours_only_notes=sum(1 for x in oo if x in notes), otz_only_notes=sum(1 for x in zo if x in notes)))
     Path(outp).write_text(json.dumps(res), encoding="utf-8")
-    return 0
+    print("failures: " + (", ".join(bad) or "none"), flush=True)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

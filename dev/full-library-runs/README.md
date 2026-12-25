@@ -22,7 +22,7 @@ An AI agent follows section 5 (agent runbook).
 | ours, positions | this repo: modified tantivy (`engine/tantivy/` submodule) + the engine's Hebrew text layer walks; index with positions (span queries for distance) | `LineIndexAdapter.IndexFormatVersion` (tantivy12 at the time of writing) |
 | ours, no positions | same engine; distance/order checked on the line text by the locator | same |
 | ours, keep marks | positions index that keeps nikud/te'amim (vocalized walks); build only | same |
-| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (a commit that still holds the FTS5 index; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
+| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (a commit that still holds the FTS5 index; run-all makes a worktree of it and applies `dev/ftslib-parity/ftslib-named-differences.patch`), `SeforimDbFtsIndexer.IndexFormatVersion` |
 | Otzaria | `otzaria_search_engine` commit e5b040a (7.6.2), unmodified, through `dev/otzaria-reference-engine` (cargo git dependency, `rev`) | Otzaria's own tantivy index |
 
 Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RESULTS.md).
@@ -36,10 +36,10 @@ Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RES
 | `db` | finds seforim.db or downloads it (below) | the corpus |
 | `build-tools` | FtsLibDump, `cargo build --release -p seforim-engine`, C# demo, Otzaria driver; the first that does not build ends the run | the later steps need them all |
 | `build-indexes` | ours pos, nopos, keep_marks; FtsLib; Otzaria, one at a time; each log has total time, stage times (indexing, merge, FM sidecar) and size per file type | build cost and index size |
-| `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/ftslib-parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns |
+| `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/ftslib-parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns; two named differences are applied to the baseline itself (`dev/ftslib-parity/ftslib-named-differences.patch`), so the `speed` step's FtsLib also searches `*` with no letter limit |
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
 | `load` | load mode (issue #31): LOAD_SEARCHERS (4) concurrent searches, each running the LOAD_SET query set LOAD_ROUNDS (3) times, on a COPY of the positions index while one writer re-indexes LOAD_UPDATE_LINES (100) lines and commits every LOAD_COMMIT_MS (1000) ms; first-batch and total p50 / p95 / max per query, hit counts stable, commit latency (`search_report.py --load`) | sb-load-pos |
-| `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified` | Otzaria parity of results |
+| `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified`; an engine error, or no hits of ours where Otzaria has some, fails the step | Otzaria parity of results |
 | `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `dev/full-library-runs/results/`), then `dev/full-library-runs/benchmark_results_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
 
 **Timing definitions** (see `dev/full-library-runs/search_report.py`): total = the whole search call

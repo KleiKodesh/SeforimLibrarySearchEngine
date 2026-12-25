@@ -2,18 +2,23 @@
 usage: python -I -X utf8 dev/full-library-runs/verify_cross_line_same_section.py <native lib> <pos index> <seforim.db> <out json>
 Run by dev/full-library-runs/run-all.sh (step verify-xl). Exit 1 when sameSection differs from the
 recount (missing / extra lines, every id listed in the json), a cross-line search loses an
-in-line hit, or a cross-line pair joins two books.
+in-line hit, a cross-line pair joins two books, a Hebrew word of a query finds no line (the whole
+library holds every one of them), or no query was checked. An engine error raises.
 sameSection: recomputed independently from per-word hits + Otzaria's sections (5babbce
 reference_of_line: within a book in line order, each heading line (raw text starting with `<h`)
 opens a section and belongs to it, the lines before the first heading are one section; a footnote
 line takes its anchor line's section); sets must be equal.
 cross-line: count with/without, cross-only hits checked: next line same book, next by lineIndex
 (skipping no line that holds words is not checked here; reported as gap in lineIndex)."""
-import ctypes as C, json, sqlite3, sys, time
+import ctypes as C, json, re, sqlite3, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "dev/ftslib-parity"))
+from ftslib_query import terms  # noqa: E402
 R = 1 << 52
+
+HEBREW = re.compile("[\u05d0-\u05ea]")
 
 
 def load(lib):
@@ -53,7 +58,6 @@ class Sections:
     """Otzaria's section of a line, books read whole on first use (texts decoded as the hosts)."""
 
     def __init__(self, dbp):
-        sys.path.insert(0, str(ROOT / "dev/ftslib-parity"))
         from explain_pos_diffs import Texts
         self.texts = Texts(dbp)
         self.db = self.texts.db
@@ -116,12 +120,12 @@ def main(lib, index, dbp, outp):
     for st, n, q, w, dist in qs:
         tag = f"{st} q{n} ({len(w)} words)"
         # ---- sameSection
-        ss, _, ms = search(d, ix, {"query": q, "same_section": True})
+        ss, _, ms = search(d, ix, {"terms": terms(q), "same_section": True})
         # a word of MAX_TERM_BYTES (128) bytes or more is dropped from the query (not indexed),
         # so it places no sameSection constraint: leave it out of the recount
         kept = [x for x in w if len(x.encode("utf-8")) < 128] or w
-        per = [set(h[1] for h in search(d, ix, {"query": x})[0]) for x in kept]
-        inline = set(h[1] for h in search(d, ix, {"query": q})[0])
+        per = [set(h[1] for h in search(d, ix, {"terms": terms(x)})[0]) for x in kept]
+        inline = set(h[1] for h in search(d, ix, {"terms": terms(q)})[0])
         union = set().union(*per)
         sec = sections.section
         secs_per = [set(sec(l) for l in p) for p in per]
@@ -130,14 +134,16 @@ def main(lib, index, dbp, outp):
         got = set(h[1] for h in ss)
         row = dict(set=st, n=n, words=len(w), ss_hits=len(got), expected=len(expected), inline=len(inline),
                    missing=len(expected - got), extra=len(got - expected), inline_not_in_ss=len(inline - got),
-                   ms=round(ms), missing_ids=sorted(expected - got), extra_ids=sorted(got - expected))
+                   ms=round(ms), word_hits=[len(p) for p in per],
+                   empty_hebrew_words=sum(1 for x, p in zip(kept, per) if not p and HEBREW.search(x)),
+                   missing_ids=sorted(expected - got), extra_ids=sorted(got - expected))
         res["same_section"].append(row)
-        print(f"SS {tag}: ours {len(got)} expected {len(expected)} missing {row['missing']} extra {row['extra']} inline {len(inline)} inline-not-in-ss {row['inline_not_in_ss']} ({ms:.0f} ms)", flush=True)
+        print(f"SS {tag}: words {row['word_hits']} ours {len(got)} expected {len(expected)} missing {row['missing']} extra {row['extra']} inline {len(inline)} inline-not-in-ss {row['inline_not_in_ss']} ({ms:.0f} ms)", flush=True)
         # ---- cross-line (Otzaria advanced mode: ordered, gap = distance or 1000 as hitcount.py; also no distance unordered=adjacent)
         gap = int(dist) if dist else 1000
         prox = {"mode": "ordered", "gaps": [gap] * (len(w) - 1)}
-        a, _, _ = search(d, ix, {"query": q, "proximity": prox})
-        b, nx, msx = search(d, ix, {"query": q, "proximity": prox, "cross_line": True}, nexts=True)
+        a, _, _ = search(d, ix, {"terms": terms(q), "proximity": prox})
+        b, nx, msx = search(d, ix, {"terms": terms(q), "proximity": prox, "cross_line": True}, nexts=True)
         aset = set(h[1] for h in a)
         cross = [(h[1], x) for h, x in zip(b, nx) if x != 2 ** 64 - 1]
         lost = aset - set(h[1] for h in b)
@@ -160,6 +166,9 @@ def main(lib, index, dbp, outp):
         res["cross_line"].append(row)
         print(f"XL {tag}: inline {len(a)} with-cross {len(b)} cross-only {len(cross)} lost {len(lost)} same-book {same_book} consec {consec} gapped {gapped} flag-on-inline {cross_in_inline} ({msx:.0f} ms)", flush=True)
     bad = [f"SS {r['set']} q{r['n']}" for r in res["same_section"] if r["missing"] or r["extra"]]
+    bad += [f"SS {r['set']} q{r['n']} no line for {r['empty_hebrew_words']} word(s)" for r in res["same_section"] if r["empty_hebrew_words"]]
+    if not qs:
+        bad.append("no query checked")
     bad += [f"XL {r['set']} q{r['n']}" for r in res["cross_line"] if r["lost_inline"] or r["other_book_pairs"]]
     res["failures"] = bad
     Path(outp).write_text(json.dumps(res, indent=1), encoding="utf-8")

@@ -19,6 +19,9 @@ tail of the capped dump (pushed out by the added lines) is checked by compare.py
 import ctypes as C, json, re, sqlite3, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ftslib_query import terms  # noqa: E402
+
 R = 1 << 52
 HDR = 8
 
@@ -156,7 +159,8 @@ def main(lib, pos, nopos, dbp, pdir, per="5"):
     explained = unexplained = 0
     for f in sorted(Path(pdir).glob("*-pos-diffs.json")):
         st = f.name[:-len("-pos-diffs.json")]
-        extra = {"ignore_quotes": True, "ktiv_male_haser": True, "ktiv_rules": "ftslib"} if st == "ketiv" else {}
+        # the word options of the dump (SeforimSearch.Demo dump)
+        extra = {"ignore_quotes": True, "ktiv_male_haser": st == "ketiv", "ktiv_rules": "ftslib"}
         for q in json.loads(f.read_text(encoding="utf-8"))["diffs"]:
             only_t, only_f = q.get("only_tantivy", []), q.get("only_ftslib", [])
             if not only_t and not only_f:
@@ -167,7 +171,7 @@ def main(lib, pos, nopos, dbp, pdir, per="5"):
             if dist is None or dist >= 2147483647:
                 print("   no distance: not explained by the window rule (a real difference)"); unexplained += 1
                 continue
-            base = dict(query=q["query"], **extra)
+            base = dict(terms=terms(q["query"]), **extra)
             sp = session(d, ixp, dict(base, max_word_distance=dist))
             sn = session(d, ixn, dict(base, max_word_distance=dist))
             s0 = session(d, ixn, base)

@@ -13,6 +13,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';
+import 'support/search_rows.dart';
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -810,7 +811,7 @@ void main() {
     final lib = await SeforimLibrary.open(dir, source: db, closeSource: true, nativePath: native);
     try {
       Future<List<SearchHit>> run(SearchOptions o) async =>
-          [for (final p in await lib.search(o).toList()) ...p.results];
+          (await searchRows(lib, o)).$2;
       final all = await run(OtzariaSearch(query: 'alpha').toOptions());
       expect(all, hasLength(12));
       final ranged = await run(OtzariaSearch(query: 'alpha', lineRanges: [(1, 1, 2), (3, 3, 9)]).toOptions());
@@ -818,9 +819,10 @@ void main() {
           (h.bookId == 1 && h.lineIndex >= 1 && h.lineIndex <= 2) || (h.bookId == 3 && h.lineIndex >= 3);
       expect(ranged.map((h) => h.lineId), all.where(inRange).map((h) => h.lineId));
       expect(ranged.map((h) => h.lineId), [2, 3, 12]);
-      // the limit counts after the range
-      final limited = await lib.search(OtzariaSearch(query: 'alpha', lineRanges: [(3, 0, 3)]).toOptions(), limit: 2).toList();
-      expect([for (final p in limited) ...p.results].map((h) => h.lineId), [9, 10]);
+      // maxRows counts after the range
+      final (_, limited) =
+          await searchRows(lib, OtzariaSearch(query: 'alpha', lineRanges: [(3, 0, 3)]).toOptions(), maxRows: 2);
+      expect(limited.map((h) => h.lineId), [9, 10]);
       // references: the profile's TOC path (a line without one keeps its heRef); ours the heRef
       expect({for (final h in ranged) h.lineId: h.reference}, {2: 'one, first', 3: 'one, second', 12: 'ref 3:3'});
       final plain = await run(SearchOptions(terms: ftsTerms('alpha'), lineRanges: [(1, 1, 1)]));

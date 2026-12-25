@@ -15,6 +15,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';
+import 'support/search_rows.dart';
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -186,7 +187,7 @@ void main() {
     expect(progress.last.done, 3);
     final lib = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native, zstd: _hostZstd, openDatabase: _hostOpen);
     try {
-      final hits = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'))).toList()) ...p.results];
+      final hits = (await searchRows(lib, SearchOptions(terms: ftsTerms('omega')))).$2;
       expect([for (final h in hits) h.text], [_text1, _text2]);
       expect(hostDecodes, greaterThanOrEqualTo(4));
     } finally {

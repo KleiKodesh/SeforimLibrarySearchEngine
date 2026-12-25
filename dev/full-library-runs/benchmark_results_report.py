@@ -347,7 +347,7 @@ else:
     _b = _d.get("budget_ms", 100)
     md.append(_d["meta"] + "\n")
     md.append(f"Rule (CONTRIBUTING.md \"Search speed\"): the first page ({_d['page']} rows with snippets) within {_b:.0f} ms "
-              "warm through each host. Dart = the simple API `SeforimLibrary.search(...).first` (worker isolate, streamed "
+              "warm through each host. Dart = the simple API `SeforimLibrary.search` + `rows` (worker isolate, streamed "
               "search, page texts from seforim.db, snippets, short rows' context, references, titles); C# = "
               "`SeforimIndex.SearchStreaming` + `Pull` + `GetHits` + the page's texts in one statement + `LocateBatch` + the "
               "short rows' context; Otzaria = its engine's `search_and_count` with the same page size (page cache cleared). "

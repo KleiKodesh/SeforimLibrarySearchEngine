@@ -63,7 +63,7 @@ the measure of CONTRIBUTING.md's 100 ms first-page rule: every search type of
 infix, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, word and line regex, cross-line, same
 section, book filters, relevance and generation order), common / medium / rare queries, on the app's index
 (positions + keep marks). Per query: the first page (page 50, rows with snippets) warm (median of 5) and cold
-through the Dart simple API (`SeforimLibrary.search(...).first`, demo `typespeed`), the C# simple API
+through the Dart simple API (`SeforimLibrary.search` + `rows`, demo `typespeed`), the C# simple API
 (`SeforimIndex.SearchStreaming` + page texts + locate, demo `typespeed`), the C ABI (stages engine-first / text /
 locate / rest, and one run with the engine's `[timing]` lines) and Otzaria's engine. Input `baseline` (a commit)
 runs the same rows on the engine built at that commit too and prints a before / after table (one runner, one

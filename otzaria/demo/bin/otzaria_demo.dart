@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -451,10 +452,11 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
 /// The result page through [SearchWorker] (issue #16): the same hits,
 /// snippets and output as the sync path, with the engine on a worker isolate.
 /// `typespeed`: the time to the first page of ready results through the simple API the app calls
-/// ([SeforimLibrary.search]: worker isolate, streamed search, the page's texts from seforim.db,
-/// located snippets, short rows' context, references and titles). The clock starts at the search
-/// call and stops when the first [ResultPage] (`--page` rows, default 50) is in the caller's hands;
-/// the subscription is then cancelled (the rest of the list is not a goal). The library (worker +
+/// ([SeforimLibrary.search]: worker isolate, streamed search; [SeforimLibrary.rows]: the page's texts
+/// from seforim.db, located snippets, short rows' context, references and titles). The clock starts at
+/// the search call and stops when the first `--page` rows (default 50) are in the caller's hands;
+/// the subscription is then cancelled (the rest of the list is not a goal), and no search is held, so
+/// every run searches. The library (worker +
 /// index) is opened before the clock, timed apart. Run 0 = cold (the process's first search), then
 /// `--runs` warm runs (default 5). One JSON line per run on stdout.
 Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String query) async {
@@ -466,15 +468,22 @@ Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String
     final request = _buildRequest(db, info, o, query);
     if (o['dump-request'] != null) File(o['dump-request']!).writeAsStringSync(jsonEncode(request.toJson()));
     final page = _int(o, 'page') ?? 50, runs = _int(o, 'runs') ?? 5;
+    lib.maxHeldSearches = 0;
     for (var run = 0; run <= runs; run++) {
       final sw = Stopwatch()..start();
-      final first = await lib.search(request, pageSize: page).first;
+      final lists = StreamIterator(lib.search(request));
+      while (await lists.moveNext()) {
+        if (lists.current.length >= page || lists.current.complete) break;
+      }
+      final first = lists.current;
+      final rows = await lib.rows(first, 0, page);
       final ms = sw.elapsedMicroseconds / 1000;
+      await lists.cancel();
       stdout.writeln(jsonEncode({
         'run': run,
         'first_ms': ms,
-        'rows': first.results.length,
-        'snippets': first.results.where((h) => h.snippet != null).length,
+        'rows': rows.length,
+        'snippets': rows.where((h) => h.snippet != null).length,
         'hits_so_far': first.hitCount,
         'complete': first.complete,
       }));
@@ -516,14 +525,8 @@ Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String qu
   final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native']);
   try {
     final request = _buildRequest(db, await lib.worker.info(), o, query);
-    final rows = <List<int>>[];
-    await for (final p in lib.search(request, pageSize: pageSize)) {
-      for (final h in p.results) {
-        if (rows.length < pageSize) rows.add([h.bookId, h.lineId]);
-      }
-      if (rows.length >= pageSize || p.complete) break;
-    }
-    out['page'] = rows;
+    final list = await lib.search(request).last;
+    out['page'] = [for (final h in await lib.rows(list, 0, pageSize)) [h.bookId, h.lineId]];
   } finally {
     await lib.close();
   }

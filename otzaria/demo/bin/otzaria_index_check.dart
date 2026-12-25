@@ -91,10 +91,9 @@ Future<void> main(List<String> args) async {
         for (final q in args.skip(4)) {
           for (final distance in [null, 3]) {
             Future<List<String>> run(SeforimLibrary lib) async => [
-                  for (final page in await lib.search(SearchOptions(terms: ftsTerms(q), maxWordDistance: distance)).toList())
-                    for (final h in page.results)
-                      '${h.lineId}|${h.snippet?.start}-${h.snippet?.end}|'
-                          '${h.snippet?.marks.map((m) => '${m.start}+${m.length}').join(',')}'
+                  await for (final h in _allRows(lib, SearchOptions(terms: ftsTerms(q), maxWordDistance: distance)))
+                    '${h.lineId}|${h.snippet?.start}-${h.snippet?.end}|'
+                        '${h.snippet?.marks.map((m) => '${m.start}+${m.length}').join(',')}'
                 ];
             final ha = await run(a), hb = await run(b);
             if (ha.length != hb.length || [for (var i = 0; i < ha.length; i++) ha[i] == hb[i]].contains(false)) {
@@ -109,5 +108,13 @@ Future<void> main(List<String> args) async {
       }
     default:
       fail('unknown mode $mode');
+  }
+}
+
+/// Every row of [options], read a thousand at a time.
+Stream<SearchHit> _allRows(SeforimLibrary lib, SearchOptions options) async* {
+  final list = await lib.search(options).last;
+  for (var at = 0; at < list.length; at += 1000) {
+    yield* Stream.fromIterable(await lib.rows(list, at, 1000));
   }
 }

@@ -11,6 +11,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';
+import 'support/search_rows.dart';
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -91,7 +92,7 @@ void main() {
   });
 
   Future<List<SearchHit>> search(SeforimLibrary lib, String q) async =>
-      [for (final p in await lib.search(SearchOptions(terms: ftsTerms(q))).toList()) ...p.results];
+      (await searchRows(lib, SearchOptions(terms: ftsTerms(q)))).$2;
 
   test('a line holding a body inline; notes books are not fed with lines of parts', () {
     expect(lineHoldsFootnoteBody(_inline), isTrue);

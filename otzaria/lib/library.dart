@@ -5,9 +5,9 @@
 // SeforimDataSource. Everything below it stays public for hosts that need the
 // low-level calls.
 import 'dart:async';
-import 'dart:convert' show utf8;
-import 'dart:typed_data' show Uint8List;
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io' show Platform, stderr;
+import 'dart:typed_data' show Int32List, Int64List, Uint8List;
 
 import 'otzaria_search.dart';
 import 'async_semantic.dart';
@@ -21,10 +21,12 @@ import 'seforim_sql_db.dart' show SeforimSqlDb;
 import 'user_documents.dart';
 import 'user_index.dart';
 
+part 'result_list.dart';
+
 /// One ready result: where it is, its text and the highlighted snippet.
 final class SearchHit {
   const SearchHit({
-    required this.position,
+    required this.hitIndex,
     required this.lineId,
     required this.bookId,
     required this.bookTitle,
@@ -40,8 +42,11 @@ final class SearchHit {
     this.userSource,
   });
 
-  /// The hit's place in the search's order (catalog order by default).
-  final int position;
+  /// The hit's index among the search's hits, in its order (ungrouped: its
+  /// row in the [ResultList]).
+  final int hitIndex;
+
+  /// [bookId]: 0 when the database no longer holds the line.
   final int lineId, bookId, lineIndex;
   final String bookTitle, reference;
 
@@ -86,38 +91,6 @@ final class GroupSibling {
   final UserLineSource? userSource;
 }
 
-/// One page of [SeforimLibrary.search]: the next ready results and the
-/// search's progress. [hitCount] is the total once [complete]; [counts]
-/// (exact total + per book) comes on the last page when asked for.
-final class ResultPage {
-  const ResultPage(this.results, this.hitCount, this.complete,
-      {this.counts, this.terms = const [], this.groupCount, this.truncated = false});
-  final List<SearchHit> results;
-
-  /// The hits so far (all of them once [complete]). When the texts decide
-  /// the hits (a line regex, or text-level checks on an index without
-  /// positions): the passing hits found so far, never the candidates.
-  final int hitCount;
-  final bool complete;
-  final HitCounts? counts;
-
-  /// Index terms the search matched that no earlier page reported (the
-  /// words to highlight in an opened book: [SeforimLibrary.findInText]).
-  final List<String> terms;
-
-  /// Grouped search: the number of groups. Known up front (every page)
-  /// when every hit is grouped first; a line regex's groups are built as
-  /// its candidates are decided, so there it comes with [complete] only
-  /// (null before).
-  final int? groupCount;
-
-  /// The search kept fewer hits than matched ([SearchInfo.truncated]: a
-  /// walk's cap, or the request's [SearchOptions.maxHits]: a line regex's
-  /// 100,000 matching lines in Otzaria's profile).
-  /// Set on the last page.
-  final bool truncated;
-}
-
 /// One line found by [SeforimLibrary.findInBook] with every occurrence in it.
 final class BookMatch {
   const BookMatch(this.lineId, this.lineIndex, this.text, this.matches);
@@ -126,67 +99,21 @@ final class BookMatch {
   final List<TextMatch> matches;
 }
 
-/// The largest chunk of candidates read at once when the texts decide the
-/// hits (a line regex): the chunk doubles from the page size up to it, cut
-/// by the pass rate so far ([_decidedRead]).
-const int _maxDecidedChunk = 4096;
+/// The hits of the first read of a search (about a screen, so they are shown
+/// at once); the reads after it grow.
+const int _firstChunk = 50;
 
-/// The candidates to read for [needed] passing hits after [read]
-/// candidates of which [passed] passed: the growing [chunk], cut to a quarter
-/// more than the pass rate so far says give them; at least [needed].
-int _decidedRead(int needed, int chunk, int read, int passed) {
-  var want = chunk;
-  if (passed > 0) {
-    final byRate = (needed * read * 5 + passed * 4 - 1) ~/ (passed * 4);
-    if (byRate < want) want = byRate;
-  }
-  return want < needed ? needed : want;
-}
+/// The most hits asked of the engine at once, the most taken over from it at
+/// once, and the most lines whose texts or sections are read at once.
+const int _maxPull = 65536, _maxHitsRead = 8192, _maxTextsRead = 4096;
+
+/// The time between two lists of a running search, past the first screen.
+const int _listEveryMs = 100;
 
 /// `SEFORIM_LIBRARY_TIMING=1`: [SeforimLibrary.search] writes, per read of
-/// hits the texts decide, the candidates read, how many passed and each
-/// stage's milliseconds to stderr (the speed harness's per-query logs), as
-/// the engine's `SEFORIM_ENGINE_TIMING`.
+/// hits the texts decide, the candidates read, how many passed and its
+/// milliseconds to stderr, as the engine's `SEFORIM_ENGINE_TIMING`.
 final bool _timing = Platform.environment['SEFORIM_LIBRARY_TIMING'] == '1';
-
-/// After a page goes out, before the next read: one turn of the event loop,
-/// so the listener takes the page (the stream delivers it in a microtask)
-/// and can pause or cancel first. Without it the next page's read (a line
-/// regex: thousands of candidate texts read and counted) starts at once and
-/// runs on after a listener that wanted one page cancelled, holding the
-/// worker and the database reads the next search waits for.
-Future<void> _pageTaken() => Future<void>.delayed(Duration.zero);
-
-/// A line regex's group while it is built ([SeforimLibrary._groupedLines]):
-/// its first members (the representative and the siblings shown) and its
-/// size.
-final class _LineGroup {
-  _LineGroup(PlacedHit first) : members = [first];
-  final List<PlacedHit> members;
-  int size = 1;
-  void add(PlacedHit h) {
-    size++;
-    if (members.length <= mergedSiblingsCap) members.add(h);
-  }
-}
-
-/// [rep] as a group's card: its size and siblings.
-SearchHit _groupedHit(SearchHit rep, int size, List<GroupSibling> siblings) => SearchHit(
-      position: rep.position,
-      lineId: rep.lineId,
-      bookId: rep.bookId,
-      bookTitle: rep.bookTitle,
-      lineIndex: rep.lineIndex,
-      reference: rep.reference,
-      text: rep.text,
-      snippet: rep.snippet,
-      before: rep.before,
-      after: rep.after,
-      nextLineId: rep.nextLineId,
-      groupSize: size,
-      siblings: siblings,
-      userSource: rep.userSource,
-    );
 
 /// seforim.db + its index, ready to search; optionally a user index of host
 /// documents beside it (issue #44).
@@ -314,8 +241,10 @@ final class SeforimLibrary {
     return rebuilt;
   }
 
-  /// Detaches and closes the user index.
+  /// Detaches and closes the user index. A running search ends with
+  /// [SearchEndedError].
   Future<void> closeUserIndex() async {
+    await _endSearches('the user index was closed');
     _userTitles = null;
     final u = _user;
     _user = null;
@@ -475,351 +404,373 @@ final class SeforimLibrary {
     };
   }
 
-  /// Runs [options] and streams ready pages of [pageSize] results in the
-  /// search's order: the first page as soon as it is decided, then on
-  /// demand (a paused listener pauses the search's paging). [offset] skips
-  /// the first hits (load more); when the texts decide the hits (a line
-  /// regex: [SearchOptions.lineRegex], or text-level checks on an index
-  /// without positions) a candidate that does not pass is left out and
-  /// [offset] counts passing hits; [limit] > 0 stops the results after that
-  /// many. [withCounts]: the last page carries the exact [HitCounts] (the
-  /// same search, run to its end; no texts read past [limit]). Cancelling
-  /// the subscription (or [cancel]) stops the search.
-  Stream<ResultPage> search(SearchOptions options,
-      {SearchCancelToken? cancel,
-      int pageSize = 50,
-      int offset = 0,
-      int limit = 0,
-      bool withCounts = false,
-      SnippetMatchMode matchMode = SnippetMatchMode.bestWindow,
-      Grouping? grouping}) {
-    final token = cancel ?? SearchCancelToken();
-    AsyncSearchSession? session;
-    var stopped = false;
-    Completer<void>? resumed;
-    late final StreamController<ResultPage> out;
-    Future<void> run() async {
-      try {
-        final s = session = await worker.searchStreaming(options, cancel: token);
-        _referenceStyle[s] = options.hitReference;
-        if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
-        if (grouping != null) {
-          // identical text spans books: a book's groups are never final before the end
-          if (options.lineRegex != null && grouping == Grouping.sameSection) {
-            await _groupedLines(
-                s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped, token,
-                () async {
-              if (out.isPaused) await (resumed = Completer<void>()).future;
-            });
-          } else {
-            await _grouped(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped);
-          }
-          return;
-        }
-        // hits the texts decide (a line regex, or text-level checks on an
-        // index without positions): a candidate whose text does not pass is
-        // left out, and [offset] counts passing hits
-        final decided = options.lineRegex != null || await s.countNeedsText;
-        var at = decided ? 0 : offset, sent = 0, skip = decided ? offset : 0;
-        // passing hits read past a page (decided hits are read in growing
-        // chunks: few pass, and each read is a round trip), kept for the next
-        final carry = <SearchHit>[];
-        var chunk = pageSize;
-        // decided hits: the passing ones found so far (the session's hit
-        // count is its candidates)
-        var passed = 0;
-        var done = false;
-        while (!stopped && (limit <= 0 || sent < limit)) {
-          if (out.isPaused) await (resumed = Completer<void>()).future;
-          if (stopped) break;
-          final n = limit > 0 && limit - sent < pageSize ? limit - sent : pageSize;
-          var ready = <SearchHit>[];
-          var placed = const <PlacedHit>[];
-          if (carry.isNotEmpty) {
-            final take = carry.length < n ? carry.length : n;
-            ready = carry.sublist(0, take);
-            carry.removeRange(0, take);
-          }
-          while (!stopped && ready.length < n) {
-            // decided hits: the hits still wanted are this page's rest and
-            // the offset's rest; with a limit never more candidates than that
-            // (each may pass: no text is read past the limit), else growing
-            // chunks (few pass; each read is a round trip), cut to what the
-            // pass rate so far says is needed (each text read past the page
-            // is wasted)
-            final needed = n - ready.length + skip;
-            var want = !decided
-                ? n - ready.length
-                : limit > 0
-                    ? needed
-                    : _decidedRead(needed, chunk, at, passed);
-            // a large offset is read over rounds (each a bounded read, the
-            // cancel token seen between them), never in one read
-            if (decided && want > _maxDecidedChunk && want > n - ready.length) {
-              want = n - ready.length > _maxDecidedChunk ? n - ready.length : _maxDecidedChunk;
-            }
-            if (token.isCancelled) throw SearchCancelledException('search cancelled');
-            final clock = _timing ? (Stopwatch()..start()) : null;
-            if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
-            final pulled = clock?.elapsedMicroseconds;
-            final first = at;
-            placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
-            at += placed.length;
-            if (placed.isEmpty || stopped) break;
-            final stages = clock == null ? null : <String, int>{};
-            var got = await _ready(s, placed, options.contextWords,
-                passingOnly: decided, countFrom: decided ? first : null, stages: stages);
-            if (clock != null) {
-              String ms(int us) => (us / 1000).toStringAsFixed(1);
-              stderr.writeln('  [library] read ${placed.length} at $first (asked $want, hits in ${s.hitCount}'
-                  '${s.isComplete ? ', complete' : ''}): ${got.length} passed; pull ${ms(pulled!)} ms, '
-                  '${[for (final e in stages!.entries) '${e.key} ${ms(e.value)} ms'].join(', ')}, '
-                  'total ${ms(clock.elapsedMicroseconds)} ms');
-            }
-            // a count can end the search (a line regex's cap): the hits past it went
-            if (at > s.hitCount) at = s.hitCount;
-            if (decided) {
-              passed += got.length;
-              if (chunk < _maxDecidedChunk) chunk *= 2;
-            }
-            if (skip > 0) {
-              final drop = skip < got.length ? skip : got.length;
-              got = got.sublist(drop);
-              skip -= drop;
-            }
-            final room = n - ready.length;
-            if (got.length > room) {
-              carry.addAll(got.sublist(room));
-              got = got.sublist(0, room);
-            }
-            ready = [...ready, ...got];
-            if (!decided) break;
-          }
-          sent += ready.length;
-          if (stopped) break;
-          done = s.isComplete && at >= s.hitCount && carry.isEmpty;
-          final counts = done && withCounts ? await _exactCounts(s) : null;
-          out.add(ResultPage(ready, decided ? passed : s.hitCount, done,
-              counts: counts, terms: await s.takeNewTerms(), truncated: done && (await s.info()).truncated));
-          if (done || (placed.isEmpty && ready.isEmpty && carry.isEmpty)) break;
-          await _pageTaken();
-        }
-        if (withCounts && !done && !stopped) {
-          final c = await _exactCounts(s);
-          if (!stopped) {
-            out.add(ResultPage(const [], decided ? c.total : s.hitCount, true,
-                counts: c, terms: await s.takeNewTerms(), truncated: (await s.info()).truncated));
-          }
-        }
-      } catch (e, st) {
-        if (!stopped) out.addError(e, st);
-      } finally {
-        final s = session;
-        session = null;
-        // a listener that took its pages and closed the library: the worker is
-        // gone with the session (nothing to close, no error for anyone)
-        try {
-          await s?.close();
-        } catch (e, st) {
-          if (!stopped) out.addError(e, st);
-        }
-        if (!stopped) await out.close();
-      }
-    }
+  // -- search: run once, its bare results held, rows read when shown --
 
-    out = StreamController<ResultPage>(
-      onListen: run,
-      onResume: () {
-        final r = resumed;
-        resumed = null;
-        if (r != null && !r.isCompleted) r.complete();
-      },
+  final _recent = _RecentSearches();
+  final _runs = <_SearchRun>{};
+  var _closed = false;
+
+  /// The most searches held for a repeated one, and the most bytes they hold
+  /// together ([ResultList]s; in memory only). The least recently used go
+  /// first.
+  int get maxHeldSearches => _recent.maxSearches;
+  int get maxHeldBytes => _recent.maxBytes;
+  set maxHeldSearches(int n) => _recent
+    ..maxSearches = n
+    ..trim();
+  set maxHeldBytes(int n) => _recent
+    ..maxBytes = n
+    ..trim();
+
+  /// The searches held now, and their bytes.
+  int get heldSearches => _recent.length;
+  int get heldBytes => _recent.bytes;
+
+  /// How many times [search] ran a search in the engine: rows, a repeated
+  /// search and another grouping of it run none.
+  int get engineSearches => _engineSearches;
+  var _engineSearches = 0;
+
+  /// Runs [options] once, to its end, and streams its [ResultList]: the first
+  /// as soon as there is a row to show, then a longer one from time to time,
+  /// and the last with [ResultList.complete] (the exact total, the hits per
+  /// book, the matched words). Show rows with [rows]; the search never waits
+  /// for the host, and scrolling never runs a search.
+  ///
+  /// The bare results stay in memory ([maxHeldSearches], [maxHeldBytes]): the
+  /// same request again, also with another [grouping], [maxRows], [matchMode],
+  /// [SearchOptions.contextWords] or [SearchOptions.hitReference], gives its
+  /// list without a search, until the index (or the user index) changes.
+  ///
+  /// [grouping]: rows are groups ([SearchHit.groupSize]), in the order of
+  /// their first hit; while the search runs, a group's size is the one so far.
+  /// [maxRows] > 0: the most rows a list shows (the totals stay the whole
+  /// search's; [SearchOptions.maxHits] makes the search itself smaller).
+  /// Cancelling the subscription stops the search (complete when nothing of it
+  /// runs); [cancel] ends the stream with [SearchCancelledException]. The
+  /// lists of a search stopped before its end give no more rows.
+  Stream<ResultList> search(SearchOptions options,
+      {Grouping? grouping,
+      int maxRows = 0,
+      SearchCancelToken? cancel,
+      SnippetMatchMode matchMode = SnippetMatchMode.bestWindow}) {
+    final run = _SearchRun(cancel);
+    late final StreamController<ResultList> out;
+    out = StreamController<ResultList>(
+      onListen: () => _run(run, out, options, grouping, maxRows, matchMode),
       onCancel: () {
-        stopped = true;
-        final r = resumed;
-        if (r != null && !r.isCompleted) r.complete();
-        if (cancel == null) token.cancel();
+        run.end('the search was stopped before its end');
+        return run.finished;
       },
     );
     return out.stream;
   }
 
-  /// [_grouped] for a line regex, windowed: the candidates are read in
-  /// chunks in catalog order, each counted as it is read (the request's
-  /// [SearchOptions.maxHits] ends the search where its last passing line is, as in the
-  /// ungrouped pages) and the passing ones grouped; a section never spans
-  /// books, so a book's groups are final when the next book starts and go
-  /// out as pages (a page as soon as it has [pageSize] final groups). The
-  /// book is the earliest point: [SeforimDataSource.sectionsOf] does not
-  /// promise a section's lines are contiguous, so a section is final only
-  /// when its book is. Held at once: one chunk, the open book's groups (each
-  /// its first [mergedSiblingsCap] + 1 members and its size) and the groups
-  /// not yet sent. [token] cancelled: ends with [SearchCancelledException],
-  /// like the ungrouped pages; [whilePaused]: waits while the listener is
-  /// paused (no reading ahead of the pages taken).
-  Future<void> _groupedLines(
-      AsyncSearchSession s,
-      StreamController<ResultPage> out,
-      Grouping grouping,
-      int contextWords,
-      int offset,
-      int limit,
-      int pageSize,
-      bool withCounts,
-      bool Function() stopped,
-      SearchCancelToken token,
-      Future<void> Function() whilePaused) async {
-    void checkCancel() {
-      if (token.isCancelled) throw SearchCancelledException('search cancelled');
-    }
-
-    final open = <(int, int), _LineGroup>{};
-    var openBook = -1;
-    final ready = <_LineGroup>[];
-    // groups seen (skipped by the offset, sent, or waiting), passing lines
-    var groupCount = 0, passed = 0, sent = 0, skip = offset;
-    var at = 0, chunk = pageSize < 256 ? 256 : pageSize;
-    var exhausted = false;
-    void close() {
-      for (final g in open.values) {
-        if (skip > 0) {
-          skip--;
-        } else {
-          ready.add(g);
-        }
+  Future<void> _run(_SearchRun run, StreamController<ResultList> out, SearchOptions options, Grouping? grouping,
+      int maxRows, SnippetMatchMode matchMode) async {
+    _runs.add(run);
+    try {
+      if (_closed) throw SearchEndedError('the library is closed');
+      final show = (contextWords: options.contextWords, matchMode: matchMode, reference: options.hitReference);
+      final request = _requestKey(options);
+      final kept = await _heldFor(request, options.sources, run);
+      final held = kept?.held ?? _Held();
+      final groups = grouping == null ? null : held.groups[grouping] ?? _Groups(grouping);
+      ResultList list(bool complete) {
+        final rows = groups?.length ?? held.lines.length;
+        return ResultList._(held, groups, show, maxRows > 0 && rows > maxRows ? maxRows : rows, complete);
       }
-      open.clear();
-    }
 
-    final titles = await bookTitles();
-    final userTitles = await _userBookTitles();
-    final wanted = limit > 0 ? limit : -1;
-    // after the limit: with counts the rest is still read (the exact counts
-    // and the group count), nothing more is shown
-    var showing = true;
-    while (!stopped()) {
-      if (showing) await whilePaused();
-      while (!exhausted && !stopped() && (!showing || ready.length < pageSize)) {
-        checkCancel();
+      final sinceList = Stopwatch()..start();
+      var shown = 0;
+      Future<void> arrived() async {
+        // each read until a screen of rows is shown, then from time to time
+        if (out.isPaused || (shown >= _firstChunk && sinceList.elapsedMilliseconds < _listEveryMs)) return;
+        final l = list(false);
+        if (l.length == shown) return;
+        shown = l.length;
+        sinceList.reset();
+        out.add(l);
+        // one turn of the event loop: the listener takes the list and asks for
+        // its rows (or cancels) before the next read
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      if (kept == null) {
+        await _collect(run, options, matchMode, held, groups, arrived);
+      } else if (groups != null && !held.groups.containsKey(grouping)) {
+        await _group(run, held, groups, arrived);
+        groups.seal();
+        held.groups[groups.grouping] = groups;
+        _recent.put(request, kept.stamp, held);
+      }
+      run.check();
+      out.add(list(true));
+    } catch (e, st) {
+      out.addError(e, st); // dropped when the listener cancelled
+    } finally {
+      _runs.remove(run);
+      run._finished.complete();
+      // not awaited: it completes only when the listener took the last list
+      unawaited(out.close());
+    }
+  }
+
+  /// The held search of [request], when the index is the one it searched. The
+  /// index is asked only when there is one.
+  Future<({String stamp, _Held held})?> _heldFor(String request, SearchSources sources, _SearchRun run) async {
+    if (_recent.stampOf(request) == null) return null;
+    final stamp = await _orderStamp(sources, run.token);
+    run.check();
+    final held = _recent.take(request, stamp);
+    return held == null ? null : (stamp: stamp, held: held);
+  }
+
+  /// What a search finds, as text: the request without what only changes how
+  /// its rows are shown.
+  static String _requestKey(SearchOptions options) => jsonEncode(options.toJson()..remove('context_words'));
+
+  /// The order stamp ([SearchInfo.orderStamp]) a search of [sources] would
+  /// have now, from a request that reads no words and no lines.
+  Future<String> _orderStamp(SearchSources sources, SearchCancelToken token) async {
+    final s = await worker.searchStreaming(
+        SearchOptions(terms: const [], sources: sources, positionRanges: const []),
+        cancel: token);
+    try {
+      return (await s.info()).orderStamp;
+    } finally {
+      await s.close();
+    }
+  }
+
+  /// Runs the search into [held] (and [groups]), to its end, and keeps it for
+  /// a repeated one.
+  Future<void> _collect(_SearchRun run, SearchOptions options, SnippetMatchMode matchMode, _Held held,
+      _Groups? groups, Future<void> Function() arrived) async {
+    // as the request is sent (the host may have changed the options since)
+    final request = _requestKey(options);
+    _engineSearches++;
+    final s = await worker.searchStreaming(options, cancel: run.token);
+    try {
+      if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
+      held.session = s;
+      final decided = options.lineRegex != null || await s.countNeedsText;
+      final most = decided ? _maxTextsRead : _maxPull;
+      var at = 0, chunk = _firstChunk;
+      while (true) {
+        // the rows on the screen first: the worker serves one call at a time
+        if (_rowsRead case final reading?) await reading.future;
+        run.check();
+        final clock = _timing && decided ? (Stopwatch()..start()) : null;
         if (!s.isComplete && at + chunk > s.hitCount) await s.pull(at + chunk);
-        final first = at;
-        var placed = at < s.hitCount ? await s.hits(at, chunk) : const <PlacedHit>[];
-        if (placed.isEmpty) {
-          exhausted = true;
-          break;
+        run.check();
+        if (at >= s.hitCount) break;
+        final hits = await s.hits(at, chunk < _maxHitsRead ? chunk : _maxHitsRead);
+        if (hits.isEmpty) break;
+        final passing = decided ? await _passing(s, hits, at) : hits;
+        run.check();
+        passing.forEach(held.add);
+        if (clock != null) {
+          stderr.writeln('  [library] read ${hits.length} at $at (hits in ${s.hitCount}${s.isComplete ? ', complete' : ''}): '
+              '${passing.length} passed; ${(clock.elapsedMicroseconds / 1000).toStringAsFixed(1)} ms');
         }
-        at += placed.length;
-        if (chunk < _maxDecidedChunk) chunk *= 2;
-        final texts = await _texts({for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId});
-        var lines = [for (final h in placed) texts[h.lineId] ?? ''];
-        final pairs = placed.any((h) => h.nextLineId != null);
-        final next = [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]];
-        List<bool>? passing;
-        if (pairs) {
-          await s.countBatchPairs(lines, next);
+        at += hits.length;
+        held.hitCount = decided ? held.lines.length : s.hitCount;
+        if (groups != null) {
+          await _group(run, held, groups, arrived);
         } else {
-          (_, passing) = await s.countBatchPassing(lines);
+          await arrived();
         }
-        // the cap: the hits past it went
-        final kept = s.hitCount - first;
-        if (kept < placed.length) {
-          placed = placed.sublist(0, kept < 0 ? 0 : kept);
-          lines = lines.sublist(0, placed.length);
-        }
-        if (at > s.hitCount) at = s.hitCount;
-        if (placed.isEmpty) continue;
-        final snippets = pairs
-            ? await s.locatePairs(lines, next.sublist(0, placed.length))
-            : await _locatePassing(s, lines, passing);
-        final pass = [for (var i = 0; i < placed.length; i++) if (snippets[i] != null) placed[i]];
-        passed += pass.length;
-        final sections = await _sectionsOf(grouping, [for (final h in pass) h.lineId]);
-        for (final h in pass) {
-          if (h.bookId != openBook) {
-            close();
-            openBook = h.bookId;
-          }
-          final key = groupKey(grouping, tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId);
-          final g = open[key];
-          if (g == null) {
-            groupCount++;
-            open[key] = _LineGroup(h);
-          } else {
-            g.add(h);
-          }
-        }
+        // few candidates pass a text's check, and each text read is slow: the
+        // reads grow slowly there
+        if (chunk < most) chunk = chunk * (decided ? 2 : 8) < most ? chunk * (decided ? 2 : 8) : most;
       }
-      if (exhausted) close();
-      if (!showing) {
-        ready.clear();
-        if (exhausted || stopped()) break;
-        continue;
+      run.check();
+      held.setCounts(await s.counts());
+      final info = await s.info();
+      held.truncated = info.truncated;
+      held.terms = {for (final g in await s.groupTerms()) ...g, ...await s.takeNewTerms()}.toList();
+      final matcher = await _savedMatcher(s);
+      run.check();
+      held.lines.seal();
+      held.next.seal();
+      if (groups != null) {
+        groups.seal();
+        held.groups[groups.grouping] = groups;
       }
-      var take = ready.length < pageSize ? ready.length : pageSize;
-      if (wanted >= 0 && sent + take > wanted) take = wanted - sent;
-      final page = ready.sublist(0, take);
-      ready.removeRange(0, take);
-      sent += take;
-      final last = wanted >= 0 && sent >= wanted;
-      final done = exhausted && ready.isEmpty;
-      final reps = page.isEmpty ? const <SearchHit>[] : await _ready(s, [for (final g in page) g.members.first], contextWords);
-      final sib = [for (final g in page) g.members.skip(1).toList()];
-      final sibIds = [for (final l in sib) for (final h in l) h.lineId];
-      final (where, sources) = await _locations(sibIds);
-      final refs = await _references(s, sibIds);
-      final counts = done && withCounts ? await _exactCounts(s) : null;
-      if (stopped()) break;
-      checkCancel();
-      out.add(ResultPage([
-        for (var i = 0; i < reps.length; i++)
-          _groupedHit(reps[i], page[i].size, [
-            for (final h in sib[i])
-              GroupSibling(h.lineId, h.bookId, titles[h.bookId] ?? userTitles[h.bookId] ?? '',
-                  where[h.lineId]?.lineIndex ?? 0, refs[h.lineId] ?? '',
-                  userSource: sources[h.lineId]),
-          ]),
-      ], passed, done,
-          counts: counts,
-          terms: await s.takeNewTerms(),
-          groupCount: done ? groupCount : null,
-          truncated: done && (await s.info()).truncated));
-      if (done) return;
-      await _pageTaken();
-      if (last) {
-        if (!withCounts) return;
-        showing = false;
+      held.matcher = matcher;
+      _recent.put(request, info.orderStamp, held);
+    } finally {
+      held.session = null;
+      await s.close();
+    }
+  }
+
+  /// The hits of [hits] (the search's from [first] on, the next ones to count)
+  /// whose texts pass, counted: the totals follow, and a line regex's cap ends
+  /// the search where it is met (the hits past it are left out).
+  Future<List<PlacedHit>> _passing(AsyncSearchSession s, List<PlacedHit> hits, int first) async {
+    int kept() => (s.hitCount - first).clamp(0, hits.length);
+    final pairs = hits.any((h) => h.nextLineId != null);
+    // hits of one line each from seforim.db on an index without text parts (a
+    // line of parts is laid out with its notes as a Dart string first): the
+    // engine reads each library line's UTF-8 as the database holds it (a
+    // footnote's or a user document's line is read as a string, then encoded)
+    final db = source is SeforimSqlDb ? source as SeforimSqlDb : null;
+    List<bool> passed;
+    if (db != null && !_textParts && !pairs) {
+      final asText = {for (final h in hits) if (_isUser(h.lineId) || isVirtualId(h.lineId)) h.lineId};
+      // a row whose bytes are not well-formed joins the lines read as strings
+      final bytes = db.lineBytes([for (final h in hits) if (!asText.contains(h.lineId)) h.lineId], asText);
+      final texts = asText.isEmpty ? const <int, String>{} : await _texts(asText);
+      (_, passed) = await s.countBatchPassingBytes(
+          [for (final h in hits) bytes[h.lineId] ?? utf8.encode(texts[h.lineId] ?? '')]);
+    } else {
+      final texts = await _texts({for (final h in hits) h.lineId, for (final h in hits) ?h.nextLineId});
+      final lines = [for (final h in hits) texts[h.lineId] ?? ''];
+      if (pairs) {
+        // a count of pairs does not say which passed: they are located
+        final next = [for (final h in hits) h.nextLineId == null ? null : texts[h.nextLineId]];
+        await s.countBatchPairs(lines, next);
+        final located = await s.locatePairs(lines.sublist(0, kept()), next.sublist(0, kept()));
+        passed = [for (final x in located) x != null];
+      } else {
+        (_, passed) = await s.countBatchPassing(lines);
       }
     }
-    if (!stopped() && !showing) {
-      checkCancel();
-      final c = await _exactCounts(s);
-      checkCancel();
-      if (!stopped()) {
-        out.add(ResultPage(const [], c.total, true,
-            counts: c, terms: await s.takeNewTerms(), groupCount: groupCount, truncated: (await s.info()).truncated));
+    return [for (var i = 0; i < kept() && i < passed.length; i++) if (passed[i]) hits[i]];
+  }
+
+  /// Groups the hits of [held] not in [groups] yet (Otzaria's grouping, by the
+  /// host: grouping.dart), reading only their sections or texts.
+  Future<void> _group(_SearchRun run, _Held held, _Groups groups, Future<void> Function() arrived) async {
+    while (groups.grouped < held.lines.length) {
+      if (_rowsRead case final reading?) await reading.future;
+      run.check();
+      final from = groups.grouped, left = held.lines.length - from;
+      final ids = [for (var i = 0; i < (left < _maxTextsRead ? left : _maxTextsRead); i++) held.lines[from + i]];
+      final bySection = groups.grouping == Grouping.sameSection;
+      final keys = bySection ? await _sectionsOf(ids) : await _textKeys(ids);
+      run.check();
+      for (final id in ids) {
+        final value = keys[id] ?? 0;
+        final (kind, key) = groupKey(groups.grouping,
+            lineId: id, tocEntryId: bySection ? value : 0, textKey: bySection ? 0 : value);
+        groups.add(kind == 2 ? null : key);
+      }
+      await arrived();
+    }
+  }
+
+  /// Ends every running search with [why] and waits until none runs.
+  Future<void> _endSearches(String why) async {
+    final runs = _runs.toList();
+    for (final r in runs) {
+      r.end(why);
+    }
+    await Future.wait([for (final r in runs) r.finished]);
+  }
+
+  /// Set while [rows] reads; completes when no read is left.
+  Completer<void>? _rowsRead;
+  var _rowReads = 0;
+
+  /// The rows [from] .. [from] + [count] of [list] (fewer at its end), ready
+  /// to show: only their texts, titles, references and places are read, and
+  /// only they are located. Ask for the rows on the screen, in any order. No
+  /// search runs. A hit whose line no longer matches (the database changed)
+  /// has a null [SearchHit.snippet]. Throws [SearchEndedError] for a list of a
+  /// search stopped before its end, and after [close].
+  Future<List<SearchHit>> rows(ResultList list, int from, int count) async {
+    if (from < 0 || count < 0) throw RangeError('rows from $from, count $count');
+    if (_closed) throw SearchEndedError('the library is closed');
+    final end = count < list.length - from ? from + count : list.length;
+    if (from >= end) return const [];
+    _rowReads++;
+    final reading = _rowsRead ??= Completer<void>();
+    try {
+      return await _readRows(list, from, end);
+    } finally {
+      if (--_rowReads == 0) {
+        _rowsRead = null;
+        reading.complete();
       }
     }
   }
 
-  /// [lines] located, only those [passing] marks (the rest are null: the
-  /// count's test is the locate's); every line when [passing] is null.
-  Future<List<Snippet?>> _locatePassing(AsyncSearchSession s, List<String> lines, List<bool>? passing) async {
-    if (passing == null) return s.locateBatch(lines);
-    final at = [for (var i = 0; i < lines.length; i++) if (i < passing.length && passing[i]) i];
-    final out = List<Snippet?>.filled(lines.length, null);
-    if (at.isEmpty) return out;
-    final found = await s.locateBatch([for (final i in at) lines[i]]);
-    for (var k = 0; k < at.length; k++) {
-      out[at[k]] = found[k];
-    }
-    return out;
+  Future<List<SearchHit>> _readRows(ResultList list, int from, int end) async {
+    final held = list._held, groups = list._groups, show = list._show;
+    final hits = [for (var r = from; r < end; r++) groups?.first(r) ?? r];
+    final lines = [for (final h in hits) held.lines[h]];
+    final next = [for (final h in hits) held.next[h] < 0 ? null : held.next[h]];
+    // each group as it is now (a running search goes on adding to it)
+    final sizes = [for (var r = from; r < end; r++) groups?.size(r) ?? 1];
+    final siblings = [
+      for (var r = from; r < end; r++) [for (final h in groups?.siblings(r) ?? const <int>[]) held.lines[h]]
+    ];
+
+    final texts = await _texts({...lines, for (final id in next) ?id});
+    final lineTexts = [for (final id in lines) texts[id] ?? ''];
+    final snippets = await _locate(held, show, lineTexts, [for (final id in next) id == null ? null : texts[id]]);
+    final short = [
+      for (var i = 0; i < lines.length; i++)
+        if (next[i] == null && (snippets[i]?.isShort(show.contextWords) ?? false)) lines[i]
+    ];
+    final shortLib = [for (final id in short) if (!_isUser(id)) id];
+    final shortUser = [for (final id in short) if (_isUser(id)) id];
+    final context = <int, SnippetText>{
+      if (shortLib.isNotEmpty) ...await source.snippetTexts(shortLib, shortLib),
+      if (shortUser.isNotEmpty) ...await _userContext(shortUser, texts),
+    };
+    final shown = {...lines, for (final s in siblings) ...s}.toList();
+    final (where, userSources) = await _locations(shown);
+    final refs = await _references(show.reference, shown);
+    final titles = await bookTitles();
+    final userTitles = userSources.isEmpty ? const <int, String>{} : await _userBookTitles();
+    int bookOf(int id) => where[id]?.bookId ?? (_isUser(id) ? _userBookOf(id) : 0);
+    String titleOf(int id) => titles[bookOf(id)] ?? userTitles[bookOf(id)] ?? '';
+    return [
+      for (var i = 0; i < lines.length; i++)
+        SearchHit(
+          hitIndex: hits[i],
+          lineId: lines[i],
+          bookId: bookOf(lines[i]),
+          bookTitle: titleOf(lines[i]),
+          lineIndex: where[lines[i]]?.lineIndex ?? 0,
+          reference: refs[lines[i]] ?? '',
+          text: next[i] == null ? lineTexts[i] : '${lineTexts[i]}\n${texts[next[i]] ?? ''}',
+          snippet: snippets[i],
+          before: context[lines[i]]?.before ?? '',
+          after: context[lines[i]]?.after ?? '',
+          nextLineId: next[i],
+          groupSize: sizes[i],
+          siblings: [
+            for (final id in siblings[i])
+              GroupSibling(id, bookOf(id), titleOf(id), where[id]?.lineIndex ?? 0, refs[id] ?? '',
+                  userSource: userSources[id]),
+          ],
+          userSource: userSources[lines[i]],
+        ),
+    ];
   }
 
-  /// The section of each line, for [grouping] (user lines: their document
-  /// and locator).
-  Future<Map<int, int>> _sectionsOf(Grouping grouping, List<int> ids) async {
+  /// Locates rows: with the saved matcher once the search ended, before that
+  /// in its session.
+  Future<List<Snippet?>> _locate(_Held held, _Show show, List<String> texts, List<String?> next) async {
+    if (held.matcher case final matcher?) return _highlight(worker, matcher, show, texts, next);
+    final s = held.session;
+    if (s == null) throw SearchEndedError('the search was stopped before its end');
+    try {
+      return next.every((t) => t == null) ? await s.locateBatch(texts) : await s.locatePairs(texts, next);
+    } on SearchCancelledException {
+      throw SearchEndedError('the search was stopped before its end');
+    }
+  }
+
+  /// The section of each line (user lines: their document and locator, e.g.
+  /// one PDF page).
+  Future<Map<int, int>> _sectionsOf(List<int> ids) async {
     final sections = <int, int>{};
-    if (grouping != Grouping.sameSection || ids.isEmpty) return sections;
     final lib = [for (final id in ids) if (!_isUser(id)) id];
     if (lib.isNotEmpty) sections.addAll(await source.sectionsOf(lib));
     final user = [for (final id in ids) if (_isUser(id)) id];
@@ -857,235 +808,11 @@ final class SeforimLibrary {
     return out;
   }
 
-  /// Otzaria's grouping, by the host over every hit (grouping.dart): groups
-  /// in the order of their first hit; [offset] / [limit] count groups; each
-  /// representative is a ready hit with its group size and siblings.
-  Future<void> _grouped(AsyncSearchSession s, StreamController<ResultPage> out, Grouping grouping, int contextWords,
-      int offset, int limit, int pageSize, bool withCounts, bool Function() stopped) async {
-    while (!s.isComplete) {
-      await s.pull(s.hitCount + 65536);
-    }
-    final all = <PlacedHit>[];
-    for (var at = 0; at < s.hitCount; at += 65536) {
-      all.addAll(await s.hits(at, 65536));
-    }
-    if (await s.countNeedsText) {
-      // the texts decide the hits (a line regex): group only the passing ones
-      final kept = <PlacedHit>[];
-      for (var at = 0; at < all.length; at += 2048) {
-        final page = all.sublist(at, at + 2048 < all.length ? at + 2048 : all.length);
-        final texts = await _texts({for (final h in page) h.lineId, for (final h in page) ?h.nextLineId});
-        final lines = [for (final h in page) texts[h.lineId] ?? ''];
-        final snippets = page.any((h) => h.nextLineId != null)
-            ? await s.locatePairs(lines, [for (final h in page) h.nextLineId == null ? null : texts[h.nextLineId]])
-            : await s.locateBatch(lines);
-        for (var i = 0; i < page.length; i++) {
-          if (snippets[i] != null) kept.add(page[i]);
-        }
-      }
-      all
-        ..clear()
-        ..addAll(kept);
-    }
-    final ids = [for (final h in all) h.lineId];
-    final sections = <int, int>{};
-    if (grouping == Grouping.sameSection) {
-      final lib = [for (final id in ids) if (!_isUser(id)) id];
-      if (lib.isNotEmpty) sections.addAll(await source.sectionsOf(lib));
-      // a user line's section is its document + locator (e.g. one PDF page);
-      // negative keys never meet a library TOC entry id
-      final user = [for (final id in ids) if (_isUser(id)) id];
-      if (user.isNotEmpty) {
-        final (_, src) = await _locations(user);
-        for (final id in user) {
-          if (src[id] case final x?) sections[id] = _userSectionKey(id, x.locator);
-        }
-      }
-    }
-    final textKeys = grouping == Grouping.identicalText ? await _textKeys(ids) : const <int, int>{};
-    final groups = groupInOrder<PlacedHit>(
-        all,
-        (h) => groupKey(grouping,
-            tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId, textKey: textKeys[h.lineId] ?? 0));
-    final counts = withCounts ? await _exactCounts(s) : null;
-    final end = limit > 0 && offset + limit < groups.length ? offset + limit : groups.length;
-    final titles = await bookTitles();
-    final userTitles = await _userBookTitles();
-    var at = offset;
-    if (at >= end) {
-      out.add(ResultPage(const [], s.hitCount, true, counts: counts, groupCount: groups.length));
-      return;
-    }
-    while (at < end && !stopped()) {
-      final page = groups.sublist(at, at + pageSize < end ? at + pageSize : end);
-      at += page.length;
-      final reps = await _ready(s, [for (final g in page) g.members.first], contextWords);
-      final sib = [for (final g in page) g.members.skip(1).take(mergedSiblingsCap).toList()];
-      final sibIds = [for (final l in sib) for (final h in l) h.lineId];
-      final (where, sources) = await _locations(sibIds);
-      final refs = await _references(s, sibIds);
-      final done = at >= end;
-      out.add(ResultPage([
-        for (var i = 0; i < reps.length; i++)
-          SearchHit(
-            position: reps[i].position,
-            lineId: reps[i].lineId,
-            bookId: reps[i].bookId,
-            bookTitle: reps[i].bookTitle,
-            lineIndex: reps[i].lineIndex,
-            reference: reps[i].reference,
-            text: reps[i].text,
-            snippet: reps[i].snippet,
-            before: reps[i].before,
-            after: reps[i].after,
-            nextLineId: reps[i].nextLineId,
-            groupSize: page[i].members.length,
-            siblings: [
-              for (final h in sib[i])
-                GroupSibling(h.lineId, h.bookId, titles[h.bookId] ?? userTitles[h.bookId] ?? '',
-                    where[h.lineId]?.lineIndex ?? 0, refs[h.lineId] ?? '',
-                    userSource: sources[h.lineId]),
-            ],
-            userSource: reps[i].userSource,
-          ),
-      ], s.hitCount, done, counts: done ? counts : null, terms: await s.takeNewTerms(), groupCount: groups.length));
-      if (!done) await _pageTaken();
-    }
-  }
-
-  /// [countFrom]: [placed] are the hits from that index on, the next ones to
-  /// count (the caller reads them in order from the first): counted here
-  /// (the texts decide them), so the totals follow what is shown and a line
-  /// regex's cap ends the search where it is met (the hits past it are not
-  /// shown).
-  Future<List<SearchHit>> _ready(AsyncSearchSession s, List<PlacedHit> placed, int contextWords,
-      {bool passingOnly = false, int? countFrom, Map<String, int>? stages}) async {
-    if (placed.isEmpty) return const [];
-    // [stages]: each stage's microseconds (`SEFORIM_LIBRARY_TIMING`)
-    final clock = stages == null ? null : (Stopwatch()..start());
-    void stage(String name) {
-      if (clock == null) return;
-      stages![name] = clock.elapsedMicroseconds;
-      clock.reset();
-    }
-
-    final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
-    final pairs = placed.any((h) => h.nextLineId != null);
-    // counted from bytes: hits of one line each from seforim.db on an index
-    // without text parts (a line of parts is laid out with its notes as a Dart
-    // string first): the engine reads each library line's UTF-8 as the database
-    // holds it, and only the lines that pass become Dart strings (a footnote's
-    // or a user document's line is read as a string, then encoded)
-    final db = source is SeforimSqlDb ? source as SeforimSqlDb : null;
-    final viaBytes = countFrom != null && db != null && !_textParts && !pairs;
-    var texts = const <int, String>{};
-    var lineTexts = const <String>[];
-    // counted here: which lines passed (only those are located)
-    List<bool>? passing;
-    if (viaBytes) {
-      // the lines read as strings: not a library line's own row, or a row
-      // whose bytes are not well-formed
-      final asText = {for (final id in ids) if (_isUser(id) || isVirtualId(id)) id};
-      final bytes = db.lineBytes([for (final id in ids) if (!asText.contains(id)) id], asText);
-      if (asText.isNotEmpty) texts = await _texts(asText);
-      final batch = [
-        for (final h in placed)
-          bytes[h.lineId] ?? (texts[h.lineId] != null ? utf8.encode(texts[h.lineId]!) : Uint8List(0))
-      ];
-      stage('texts');
-      final (_, flags) = await s.countBatchPassingBytes(batch);
-      passing = flags;
-      lineTexts = [
-        for (var i = 0; i < placed.length; i++)
-          if (i < flags.length && flags[i])
-            texts[placed[i].lineId] ?? utf8.decode(batch[i])
-          else
-            ''
-      ];
-      final kept = s.hitCount - countFrom;
-      if (kept < placed.length) {
-        placed = placed.sublist(0, kept < 0 ? 0 : kept);
-        lineTexts = lineTexts.sublist(0, placed.length);
-        if (placed.isEmpty) return const [];
-      }
-      stage('count');
-    } else {
-      texts = await _texts(ids);
-      stage('texts');
-      lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
-    }
-    if (countFrom != null && !viaBytes) {
-      if (pairs) {
-        await s.countBatchPairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]]);
-      } else {
-        (_, passing) = await s.countBatchPassing(lineTexts);
-      }
-      final kept = s.hitCount - countFrom;
-      if (kept < placed.length) {
-        placed = placed.sublist(0, kept < 0 ? 0 : kept);
-        lineTexts = lineTexts.sublist(0, placed.length);
-        if (placed.isEmpty) return const [];
-      }
-      stage('count');
-    }
-    var snippets = pairs
-        ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])
-        : await _locatePassing(s, lineTexts, passing);
-    stage('locate');
-    if (passingOnly) {
-      // the texts decide the hits: the rest (references, places, titles,
-      // context) only for the lines that pass
-      final keep = [for (var i = 0; i < placed.length; i++) if (snippets[i] != null) i];
-      if (keep.isEmpty) return const [];
-      placed = [for (final i in keep) placed[i]];
-      lineTexts = [for (final i in keep) lineTexts[i]];
-      snippets = [for (final i in keep) snippets[i]];
-    }
-    final short = [
-      for (var i = 0; i < placed.length; i++)
-        if (placed[i].nextLineId == null && (snippets[i]?.isShort(contextWords) ?? false)) placed[i].lineId
-    ];
-    final shortLib = [for (final id in short) if (!_isUser(id)) id];
-    final shortUser = [for (final id in short) if (_isUser(id)) id];
-    final context = <int, SnippetText>{
-      if (shortLib.isNotEmpty) ...await source.snippetTexts(shortLib, shortLib),
-      if (shortUser.isNotEmpty) ...await _userContext(shortUser, texts),
-    };
-    final (where, userSources) = await _locations(placed.map((h) => h.lineId));
-    final refs = await _references(s, [for (final h in placed) h.lineId]);
-    final titles = await bookTitles();
-    final userTitles = userSources.isEmpty ? const <int, String>{} : await _userBookTitles();
-    stage('rows');
-    return [
-      for (var i = 0; i < placed.length; i++)
-        SearchHit(
-          position: placed[i].position,
-          lineId: placed[i].lineId,
-          bookId: placed[i].bookId,
-          bookTitle: titles[placed[i].bookId] ?? userTitles[placed[i].bookId] ?? '',
-          lineIndex: where[placed[i].lineId]?.lineIndex ?? 0,
-          reference: refs[placed[i].lineId] ?? '',
-          text: placed[i].nextLineId == null
-              ? lineTexts[i]
-              : '${lineTexts[i]}\n${texts[placed[i].nextLineId] ?? ''}',
-          snippet: snippets[i],
-          before: context[placed[i].lineId]?.before ?? '',
-          after: context[placed[i].lineId]?.after ?? '',
-          nextLineId: placed[i].nextLineId,
-          userSource: userSources[placed[i].lineId],
-        ),
-    ];
-  }
-
-  /// Each search session's [SearchOptions.hitReference].
-  final _referenceStyle = Expando<HitReference>();
-
-  /// The references of [ids] (results of session [s]) in its style: the
+  /// The references of [ids] in [style]: the
   /// library lines' `heRef`, or ([HitReference.tocPath]) their TOC path (a line
   /// without one keeps its `heRef`) and a user line's heading trail ([_userReferences]). Read
   /// only for these ids.
-  Future<Map<int, String>> _references(AsyncSearchSession s, List<int> ids) async {
-    final style = _referenceStyle[s] ?? HitReference.heRef;
+  Future<Map<int, String>> _references(HitReference style, List<int> ids) async {
     final lib = [for (final id in ids) if (!_isUser(id)) id];
     final user = [for (final id in ids) if (_isUser(id)) id];
     final out = <int, String>{};
@@ -1315,7 +1042,21 @@ final class SeforimLibrary {
     return [for (final id in ids) texts[id]];
   }
 
+  /// Drops the searches held for a repeated one and frees the engine's caches
+  /// ([SearchWorker.releaseMemory]). A [ResultList] the host holds still gives
+  /// its rows.
+  Future<void> releaseMemory() async {
+    _recent.clear();
+    await worker.releaseMemory();
+  }
+
+  /// Ends the running searches ([SearchEndedError]), waits for the rows being
+  /// read and closes the library: no [ResultList] of it gives rows any more.
   Future<void> close() async {
+    _closed = true;
+    await _endSearches('the library is closed');
+    if (_rowsRead case final reading?) await reading.future;
+    _recent.clear();
     _semantic = null;
     await worker.close();
     if (_ownsSource) source.close();

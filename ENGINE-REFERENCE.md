@@ -1086,7 +1086,7 @@ way: every query, collector and statistic sees one index with more segments.
     (`count_batch`) drops it and the hits after it, ends the stream and sets `truncated`
     (exactly `max_hits` matches: not truncated, as Otzaria) (C#
     `SearchSession.GetInfo().Truncated`, `HitCount` / `IsComplete` refreshed by `CountBatch`;
-    Dart `SearchSession.info().truncated`, the Library's last `ResultPage.truncated`).
+    Dart `SearchSession.info().truncated`, the Library's last `ResultList.truncated`).
     Unverified candidates are never counted (the ABI 45 reason the line kind was rejected).
     Memory: the candidates stream with back pressure (the producer is at most one batch ahead
     of the hits the host took in), read by the same scan as a word search ("Streamed orders"

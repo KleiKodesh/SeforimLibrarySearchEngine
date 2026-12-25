@@ -20,9 +20,9 @@ generations file the harness writes (each book: its catalog-order block of 1,000
 What is inside the clock (each host: one fresh process; the index, the worker and the seforim.db
 connection are opened BEFORE the clock and timed apart, as an app keeps them open; run 0 = cold, the
 process's first search; then <runs> warm runs, reported as their median):
-  Dart     SeforimLibrary.search(options, pageSize: page).first: from the call until the first
-           ResultPage is in the caller's hands: the worker isolate's streamed search, the page's
-           hits, their texts from seforim.db, the located snippets, the short rows' context, line
+  Dart     SeforimLibrary.search(options), then rows(list, 0, page) of the first list that long:
+           from the call until the rows are in the caller's hands: the worker isolate's streamed
+           search, the page's hits, their texts from seforim.db, the located snippets, the short rows' context, line
            references and book titles. The subscription is then cancelled.
   C#       SeforimIndex.SearchStreaming(SearchOptions) -> Pull(page) -> GetHits -> the page's texts
            and placements in one statement -> LocateBatch / LocatePairs -> the short rows' context:

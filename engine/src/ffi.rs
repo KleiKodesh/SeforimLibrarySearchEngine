@@ -3127,14 +3127,17 @@ pub unsafe extern "C" fn se_index_info(index: *const LineIndex) -> *mut c_char {
 /// place, 0 when the index has several segments or no terms (searches then
 /// use the walk), -1 on error, a sidecar that cannot be built included
 /// (`se_last_error` holds the reason).
+/// `token` (null = not cancellable) stops it (checked every 65,536 terms):
+/// -1 with `se_last_error_cancelled() == 1`, nothing written; searches use
+/// the walk until the next call or the automatic repair builds it.
 ///
 /// # Safety
-/// `index` must be a live index.
+/// `index` must be a live index; `token` live or null for the whole call.
 #[no_mangle]
-pub unsafe extern "C" fn se_index_build_fm_sidecar(index: *const LineIndex) -> i32 {
+pub unsafe extern "C" fn se_index_build_fm_sidecar(index: *const LineIndex, token: *const CancelToken) -> i32 {
     guard(-1, || {
         let index = index.as_ref().ok_or("null index")?;
-        Ok(index.build_fm_sidecar().map_err(err)? as i32)
+        Ok(index.build_fm_sidecar_cancellable(token.as_ref()).map_err(err)? as i32)
     })
 }
 
@@ -3321,8 +3324,8 @@ pub unsafe extern "C" fn se_index_release_memory(index: *const LineIndex) -> i32
 /// recorded unfinished repack is kept when a plain merge is asked. The
 /// request is recorded beside the index; `se_index_open` restarts an
 /// unfinished one (or merges an index with several segments). Opening a
-/// writer stops a running merge first (a repack at once, a plain merge is
-/// waited for). `flags` bit 0 = RECORD only, do not start (a host about to
+/// writer stops a running merge first, at its next check.
+/// `flags` bit 0 = RECORD only, do not start (a host about to
 /// write an update that needs a repack records it first, so a process that
 /// ends mid-update still repacks at the next open or start; returns 0).
 /// Returns 1 when started, 0 when there is nothing to do, -1 on error.
@@ -3380,8 +3383,7 @@ pub unsafe extern "C" fn se_index_wait_background_merge(index: *const LineIndex)
     })
 }
 
-/// Stops the background merge (a repack at its next check; a plain merge
-/// already running is waited for). Its record stays, so the next open or
+/// Stops the background merge at its next check. Its record stays, so the next open or
 /// start restarts it. 0 = ok, -1 on error.
 ///
 /// # Safety
@@ -3735,19 +3737,22 @@ pub unsafe extern "C" fn se_writer_rollback(writer: *mut LineWriter) -> i32 {
 
 /// Commits pending adds and deletes (keeping the last committed payload),
 /// merges all segments into one, waits, and CLOSES the writer (it must not
-/// be used or closed afterwards).
+/// be used or closed afterwards). `token` (null = not cancellable) stops the
+/// merge (checked every 4096 terms): -1 with `se_last_error_cancelled() == 1`;
+/// the commit is kept, the index keeps its segments, the partial files are
+/// removed, and the next open's background merge or merge call does it.
 ///
 /// # Safety
-/// `writer` must be live.
+/// `writer` must be live; `token` live or null for the whole call.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_merge_and_close(writer: *mut LineWriter) -> i32 {
+pub unsafe extern "C" fn se_writer_merge_and_close(writer: *mut LineWriter, token: *const CancelToken) -> i32 {
     if writer.is_null() {
         set_error("null writer");
         return -1;
     }
     let writer = Box::from_raw(writer);
     guard(-1, || {
-        writer.merge_all().map_err(err)?;
+        writer.merge_all_cancellable(token.as_ref(), None).map_err(err)?;
         Ok(0)
     })
 }

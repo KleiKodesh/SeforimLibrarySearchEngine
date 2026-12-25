@@ -211,6 +211,34 @@ void main() {
     db.close();
   });
 
+  test('a build cancelled in its merge or sidecar keeps the complete index, finished later', () {
+    for (final stage in [IndexBuildStage.merging, IndexBuildStage.fmSidecar]) {
+      final dir = idx();
+      final db = SeforimDb.open(dbPath);
+      final token = SearchCancelToken();
+      expect(
+          // reported right before the native call
+          () => buildIndexFromDb(db, dir, linesPerCommit: 1, cancel: token, onProgress: (p) {
+                if (p.stage == stage) token.cancel();
+              }),
+          throwsA(isA<IndexBuildCancelled>()));
+      db.close();
+      expect(SeforimIndexBuilder.needsBuild(dir), isFalse, reason: 'nothing to build again');
+      final all = [(0, 5), (1, 6), (2, 7), (3, 8), (4, 1), (5, 2), (6, 3), (7, 4), (8, 9), (9, 10), (10, 11), (11, 12)];
+      var index = SeforimIndex.open(dir, noMerge: true);
+      expect(index.info().numLines, 12);
+      expect(positions(index, 'alpha'), all);
+      expect(index.hasFmSidecar, isFalse);
+      index.close();
+      // an app's open merges what was left; the sidecar needs the one segment
+      index = SeforimIndex.open(dir);
+      index.waitBackgroundMerge();
+      expect(index.buildFmSidecar(), isTrue);
+      expect(positions(index, 'alpha'), all);
+      index.close();
+    }
+  });
+
   test('a row that cannot be read is indexed empty and reported; the build goes on', () {
     final dir = idx();
     // a BLOB row in a database without zstd_dict cannot be decoded

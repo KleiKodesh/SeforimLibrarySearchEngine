@@ -30,8 +30,7 @@
 //! coexist until the publish (about twice the index).
 //!
 //! One writer per index: [`LineIndex::writer_with`] / [`LineIndex::writer_auto`]
-//! stop a running background merge first (a repack stops at its next check;
-//! a plain merge already running is waited for, it cannot be interrupted).
+//! stop a running background merge first, at its next check (every 4096 terms).
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -113,8 +112,8 @@ impl Done {
 
 /// The background merge of one index DIRECTORY, shared by every
 /// [`LineIndex`] handle on it in this process: a merge left running by a
-/// dropped handle (a plain merge cannot be interrupted) is still stopped or
-/// waited for by the next handle's writer, never a lock error.
+/// dropped handle is still stopped and waited for by the next handle's
+/// writer, never a lock error.
 pub(crate) fn scheduler_for(dir: &Path) -> Arc<Scheduler> {
     use std::collections::HashMap;
     use std::sync::Weak;
@@ -238,9 +237,7 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
         }
         None => {
             if parts.num_segments()? > 1 {
-                writer.merge_all_in_background()?;
-                // the merged-away files: a writer collects them when it opens
-                drop(parts.writer_with(HEAP, 1, true, Phase::Merging)?);
+                writer.merge_all_in_background(cancel)?;
             } else {
                 drop(writer);
             }
@@ -263,8 +260,8 @@ impl LineIndex {
     /// order (the re-sort's rules: every book keeps its lines' order and
     /// spacing, books not listed go last in their old order), run even on one
     /// segment. A repack recorded earlier and not finished is kept when a
-    /// plain merge is asked. A merge already running is stopped first (a
-    /// repack at its next check, a plain merge waited for). Returns at once;
+    /// plain merge is asked. A merge already running is stopped first, at its
+    /// next check. Returns at once;
     /// false when there is nothing to do. The request is recorded beside the
     /// index, so an interrupted merge restarts at the next open.
     ///
@@ -353,8 +350,7 @@ impl LineIndex {
         }
     }
 
-    /// Stops the background merge (a repack at its next check; a plain merge
-    /// already running is waited for). Its record stays: the next open or
+    /// Stops the background merge at its next check. Its record stays: the next open or
     /// request restarts it.
     pub fn stop_background_merge(&self) {
         self.bg.stop();

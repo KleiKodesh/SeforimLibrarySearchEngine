@@ -1400,7 +1400,7 @@ impl DocWriter {
         // the merge; the writer's own policy is set back after it
         let policy = self.writer.get_merge_policy();
         self.writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
-        let merged = crate::index::lines::merge_to_one(&mut self.writer);
+        let merged = crate::index::lines::merge_to_one(&mut self.writer, &Default::default(), false);
         self.writer.set_merge_policy(Box::new(crate::index::lines::SharedPolicy(policy)));
         let reloaded = self.index.reload();
         // the merged-away files (about the index size), or a failed merge's

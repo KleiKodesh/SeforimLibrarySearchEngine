@@ -421,13 +421,16 @@ final class UserIndex {
   /// Puts the documents [put] (by path; `(path, stamp, lines, storeText)`) and
   /// deletes the paths [delete] in ONE commit; with [merge], then merges the
   /// index to one segment and rebuilds its FM sidecar. Returns how many of
-  /// [delete] were indexed.
+  /// [delete] were indexed. [cancel] stops the merge and the sidecar build:
+  /// the commit is kept and the call returns as usual, the documents are
+  /// searchable, and the next update with [merge] merges them.
   Future<int> update(
       {List<(String, String, List<UserDocumentLine>, bool)> put = const [],
       List<String> delete = const [],
       bool merge = true,
       int threads = 0,
-      bool lowPriority = false}) async {
+      bool lowPriority = false,
+      SearchCancelToken? cancel}) async {
     if (_closed) throw StateError('UserIndex is closed');
     final reg = _reg.copy();
     final w = await _worker.openSharedWriter(_id, threads: threads, lowPriority: lowPriority);
@@ -486,9 +489,14 @@ final class UserIndex {
     }
     _reg = reg;
     if (merge) {
-      await w.mergeAndClose();
-      await _worker.reloadShared(_id);
-      await _worker.buildSharedFmSidecar(_id);
+      try {
+        await w.mergeAndClose(cancel: cancel);
+        await _worker.reloadShared(_id);
+        await _worker.buildSharedFmSidecar(_id, cancel: cancel);
+      } on SearchCancelledException {
+        // committed and searchable as it is
+        await _worker.reloadShared(_id);
+      }
     } else {
       await w.close();
     }

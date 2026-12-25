@@ -198,7 +198,7 @@ void reportUnreadable(SeforimDataSource db, int bookId, void Function(SkippedLin
   }
 }
 
-/// Thrown by [buildIndexFromDb] when its `cancelled` callback returns true.
+/// Thrown by [buildIndexFromDb] when its `cancelled` callback returns true or its `cancel` token was cancelled.
 class IndexBuildCancelled implements Exception {
   const IndexBuildCancelled();
   @override
@@ -229,6 +229,13 @@ class IndexBuildCancelled implements Exception {
 /// (left as is while another program has the index open: it then reads as
 /// not built).
 ///
+/// [cancelled] is asked while the lines are fed; [cancel] stops the final
+/// merge and the sidecar build, native calls during which no callback runs.
+/// By then every line is committed and the index reads as built, so a cancel
+/// there ([IndexBuildCancelled] too) keeps it: it is searchable at once, and
+/// the next [SeforimIndex.open] merges it and rebuilds the sidecar in the
+/// background.
+///
 /// [threads] / [lowPriority]: the writer's resources ([SeforimIndex.openWriter];
 /// an app's economy mode: 1 thread, low priority). Default: the engine's full
 /// build writer (one thread, normal priority, merging as it goes).
@@ -240,6 +247,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
     {IndexOptions options = const IndexOptions(),
     void Function(IndexBuildProgress)? onProgress,
     bool Function()? cancelled,
+    SearchCancelToken? cancel,
     int maxBooks = 0,
     List<int>? bookOrder,
     int threads = 0,
@@ -268,7 +276,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
     oneDatabaseReads(db, true, () {
       if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
     });
-    _buildLocked(db, dir, options, report, onProgress != null, cancelled, maxBooks, bookOrder, threads, lowPriority,
+    _buildLocked(db, dir, options, report, onProgress != null, cancelled, cancel, maxBooks, bookOrder, threads, lowPriority,
         skip, () => skipped, linesPerCommit);
   } finally {
     oneDatabaseReads(db, false);
@@ -321,6 +329,7 @@ void _buildLocked(
     void Function(IndexBuildStage, int, int, [String?]) report,
     bool countTotal,
     bool Function()? cancelled,
+    SearchCancelToken? cancel,
     int maxBooks,
     List<int>? bookOrder,
     int threads,
@@ -438,15 +447,19 @@ void _buildLocked(
     }
     report(IndexBuildStage.merging, 0, 0);
     // the same writer: the merges it started as it went land first
-    w.mergeAndClose();
+    w.mergeAndClose(cancel: cancel);
     report(IndexBuildStage.fmSidecar, 0, 0);
-    index.buildFmSidecar();
+    index.buildFmSidecar(cancel: cancel);
     final n = skippedCount();
     report(IndexBuildStage.done, position, total, n > 0 ? '$n lines skipped (indexed empty)' : null);
   } on IndexBuildCancelled {
     // the committed books stay: the next build of the same database resumes
     index.close();
     rethrow;
+  } on SearchCancelledException {
+    // the merge or the sidecar build was stopped: the index is complete
+    index.close();
+    throw const IndexBuildCancelled();
   } catch (_) {
     index.close();
     // what was built is dropped (its commits carry no `lines`, so it reads as
@@ -561,13 +574,14 @@ abstract final class SeforimIndexBuilder {
           List<int>? bookOrder,
           int threads = 0,
           bool lowPriority = false}) =>
-      _run(cancel, nativePath, (send, isCancelled, _) {
+      _run(cancel, nativePath, (send, isCancelled, token, _) {
         final db = open();
         try {
           buildIndexFromDb(db, dir,
               options: options,
               onProgress: send,
               cancelled: isCancelled,
+              cancel: token,
               maxBooks: maxBooks,
               bookOrder: bookOrder,
               threads: threads,
@@ -605,7 +619,7 @@ abstract final class SeforimIndexBuilder {
           List<int>? bookOrder,
           int threads = 0,
           bool lowPriority = false}) =>
-      _run(cancel, nativePath, (send, isCancelled, detach) {
+      _run(cancel, nativePath, (send, isCancelled, token, detach) {
         SeforimIndex? merging;
         final db = open();
         try {
@@ -615,7 +629,7 @@ abstract final class SeforimIndexBuilder {
           }
           final lock = takeUpdateLockWaiting(dir, cancelled: isCancelled, onWait: send);
           try {
-            merging = _ensureLocked(db, dir, options, send, isCancelled, bookOrder, threads, lowPriority);
+            merging = _ensureLocked(db, dir, options, send, isCancelled, token, bookOrder, threads, lowPriority);
           } finally {
             // the background merge holds the lock itself until it ends
             lock.release();
@@ -658,12 +672,13 @@ abstract final class SeforimIndexBuilder {
   /// when an update started its background merge (the caller waits for it
   /// after reporting done); null otherwise.
   static SeforimIndex? _ensureLocked(SeforimDataSource db, String dir, IndexOptions options,
-      void Function(IndexBuildProgress) send, bool Function() isCancelled, List<int>? bookOrder, int threads,
-      bool lowPriority) {
+      void Function(IndexBuildProgress) send, bool Function() isCancelled, SearchCancelToken? token,
+      List<int>? bookOrder, int threads, bool lowPriority) {
     void build() => buildIndexFromDb(db, dir,
         options: options,
         onProgress: send,
         cancelled: isCancelled,
+        cancel: token,
         bookOrder: bookOrder,
         threads: threads,
         lowPriority: lowPriority);
@@ -700,7 +715,18 @@ abstract final class SeforimIndexBuilder {
   }
 
   static Stream<IndexBuildProgress> _run(Future<void>? cancel, String? nativePath,
-      void Function(void Function(IndexBuildProgress), bool Function(), void Function()) body) {
+      void Function(void Function(IndexBuildProgress), bool Function(), SearchCancelToken?, void Function()) body) {
+    // what a native call of the build isolate reads (its callbacks do not run
+    // meanwhile); this isolate keeps it alive until the work ends
+    SearchCancelToken? token;
+    if (cancel != null) {
+      try {
+        SeforimNative.load(nativePath);
+        token = SearchCancelToken();
+      } catch (e, st) {
+        return Stream.error(Exception('$e'), st);
+      }
+    }
     final flag = calloc<Uint8>();
     final address = flag.address;
     final ctl = StreamController<IndexBuildProgress>();
@@ -714,18 +740,20 @@ abstract final class SeforimIndexBuilder {
 
     cancel?.then((_) {
       if (!freed) flag.value = 1;
+      token?.cancel();
     });
     port.listen((m) {
       if (m is IndexBuildProgress) {
         if (!ctl.isClosed) ctl.add(m);
       } else if (m == _detached) {
         // the work the host waits for is done; the isolate goes on (a
-        // background merge) and no longer reads the cancel flag
+        // background merge) and no longer reads the cancel flag or token
         free();
         ctl.close();
       } else {
         port.close();
         free();
+        token = null;
         if (!ctl.isClosed) {
           if (m is List && m.length == 2) {
             final Object error = switch (m[0]) {
@@ -739,7 +767,7 @@ abstract final class SeforimIndexBuilder {
         }
       }
     });
-    _launch(port.sendPort, address, nativePath, body).catchError((Object e) {
+    _launch(port.sendPort, address, token?.address ?? 0, nativePath, body).catchError((Object e) {
       port.sendPort.send(['$e', null]);
     });
     return ctl.stream;
@@ -748,14 +776,16 @@ abstract final class SeforimIndexBuilder {
   static const _detached = 'detached';
 
   // separate so the isolate's closure captures only sendable values
-  static Future<void> _launch(SendPort send, int address, String? nativePath,
-          void Function(void Function(IndexBuildProgress), bool Function(), void Function()) body) =>
+  static Future<void> _launch(SendPort send, int address, int tokenAddress, String? nativePath,
+          void Function(void Function(IndexBuildProgress), bool Function(), SearchCancelToken?, void Function())
+              body) =>
       Isolate.run(() {
         final f = Pointer<Uint8>.fromAddress(address);
         var detached = false;
         try {
           SeforimNative.load(nativePath);
-          body(send.send, () => !detached && f.value != 0, () {
+          final token = tokenAddress == 0 ? null : SearchCancelToken.at(tokenAddress);
+          body(send.send, () => !detached && f.value != 0, token, () {
             detached = true;
             send.send(_detached);
           });

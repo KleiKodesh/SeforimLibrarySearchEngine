@@ -129,7 +129,12 @@ void main() {
     final rSrc = user.lineSources([for (var i = 0; i < runs.length; i++) rBase + i]);
     expect([for (final s in rSrc) s!.locator], runs);
     expect([for (final s in rSrc) s!.line], [for (var i = 0; i < runs.length; i++) i]);
-    expect(await user.update(delete: ['c:/docs/runs.txt']), 1);
+    // a cancelled merge keeps the commit; the next update merges
+    final token = SearchCancelToken()..cancel();
+    expect(await user.update(delete: ['c:/docs/runs.txt'], cancel: token), 1);
+    expect([for (final d in user.documents()) d.key]..sort(), ['c:/docs/a.pdf', 'c:/docs/b.txt']);
+    expect((await ids(SearchSources.peers)).toSet(), {a1, b0});
+    expect(await ids(SearchSources.all, q: 'omega'), isEmpty);
 
     expect(await user.update(delete: ['c:/docs/b.txt', 'none']), 1);
     expect(user.documents().single.key, 'c:/docs/a.pdf');

@@ -271,12 +271,14 @@ final class SeforimLibrary {
   /// fuzzy). Returns how many of [delete] were indexed. [threads] (0 = the
   /// engine's default) and [lowPriority] (indexing threads at background
   /// priority) are passed to the writer: a host's economy indexing mode.
+  /// [cancel] stops the merge and the sidecar build, not the commit ([UserIndex.update]).
   Future<int> updateUserDocuments(
       {List<UserDocument> put = const [],
       List<String> delete = const [],
       bool merge = true,
       int threads = 0,
-      bool lowPriority = false}) async {
+      bool lowPriority = false,
+      SearchCancelToken? cancel}) async {
     _userTitles = null;
     final u = _user ?? (throw StateError('no user index is open (openUserIndex)'));
     return u.update(
@@ -284,7 +286,8 @@ final class SeforimLibrary {
         delete: delete,
         merge: merge,
         threads: threads,
-        lowPriority: lowPriority);
+        lowPriority: lowPriority,
+        cancel: cancel);
   }
 
   Future<Map<int, String>> _userBookTitles() async =>

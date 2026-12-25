@@ -143,7 +143,11 @@ final class SearchWorker {
   }
 
   /// [SeforimIndex.buildFmSidecar] on the worker.
-  Future<bool> buildFmSidecar() => _call('index', 'buildFmSidecar');
+  Future<bool> buildFmSidecar({SearchCancelToken? cancel}) async {
+    // a Finalizable local of this async function: alive until it ends
+    final SearchCancelToken? c = cancel;
+    return await _call<bool>('index', 'buildFmSidecar', c?.address ?? 0);
+  }
 
   // -- shareable indexes and peers --
 
@@ -174,7 +178,11 @@ final class SearchWorker {
   Future<bool> reloadSharedIfChanged(int sharedId) => _call('shared', 'reloadIfChanged', sharedId);
 
   /// [SeforimIndex.buildFmSidecar] of a shareable index (after its merge).
-  Future<bool> buildSharedFmSidecar(int sharedId) => _call('shared', 'buildFmSidecar', sharedId);
+  Future<bool> buildSharedFmSidecar(int sharedId, {SearchCancelToken? cancel}) async {
+    // a Finalizable local of this async function: alive until it ends
+    final SearchCancelToken? c = cancel;
+    return await _call<bool>('shared', 'buildFmSidecar', (sharedId, c?.address ?? 0));
+  }
 
   /// [SeforimIndex.storedTexts] of a shareable index.
   Future<List<String?>> sharedStoredTexts(int sharedId, String field, List<int> lineIds) =>
@@ -537,7 +545,12 @@ final class AsyncIndexWriter {
   Future<void> rollback() => _call('rollback');
 
   /// [IndexWriter.mergeAndClose] (terminal; merges drained before it returns).
-  Future<void> mergeAndClose() => _end('mergeAndClose');
+  /// [cancel] stops it from the calling isolate.
+  Future<void> mergeAndClose({SearchCancelToken? cancel}) async {
+    // a Finalizable local of this async function: alive until it ends
+    final SearchCancelToken? c = cancel;
+    await _end<void>('mergeAndClose', c?.address ?? 0);
+  }
 
   /// [IndexWriter.resortAndClose] (terminal). [cancel] stops it from the
   /// calling isolate; read [progress] here while it runs.
@@ -590,6 +603,9 @@ void _closeObject(Object o) {
 }
 
 // -- worker isolate --
+
+/// The caller's token by its address (0: none), the caller's isolate keeping it alive.
+SearchCancelToken? _tokenAt(int address) => address == 0 ? null : SearchCancelToken.at(address);
 
 void _workerMain((SendPort, String, String?, bool, bool) args) {
   final (reply, directory, nativePath, noMerge, warm) = args;
@@ -733,7 +749,8 @@ void _workerMain((SendPort, String, String?, bool, bool) args) {
             case 'reloadIfChanged':
               value = sharedOf(b).reloadIfChanged();
             case 'buildFmSidecar':
-              value = sharedOf(b).buildFmSidecar();
+              final (xid, cancel) = b as (int, int);
+              value = sharedOf(xid).buildFmSidecar(cancel: _tokenAt(cancel));
             case 'storedTexts':
               final (xid, field, ids) = b as (int, String, List<int>);
               value = sharedOf(xid).storedTexts(field, ids);
@@ -761,7 +778,7 @@ void _workerMain((SendPort, String, String?, bool, bool) args) {
               w.rollback();
             case 'mergeAndClose':
               writers.remove(wid);
-              w.mergeAndClose();
+              w.mergeAndClose(cancel: _tokenAt(x as int));
             case 'resortAndClose':
               writers.remove(wid);
               final (cancel, progress) = y as (int, int);
@@ -775,7 +792,7 @@ void _workerMain((SendPort, String, String?, bool, bool) args) {
         case 'index':
           switch (a as String) {
             case 'buildFmSidecar':
-              value = index.buildFmSidecar();
+              value = index.buildFmSidecar(cancel: _tokenAt(b as int));
             case 'reload':
               index.reload();
             case 'changed':

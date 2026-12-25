@@ -190,11 +190,16 @@ namespace KitveiHakodesh.Search
         /// Needs a single segment: call after <see cref="SeforimIndexWriter.MergeAndClose"/>.
         /// Idempotent. Returns false (nothing built; searches use the walk) when the
         /// index has several segments or no terms. Throws <see cref="SeforimEngineException"/>
-        /// (with the reason) when the sidecar cannot be built; a failure is never silent.</summary>
-        public bool BuildFmSidecar()
+        /// (with the reason) when the sidecar cannot be built; a failure is never silent.
+        /// Cancelling <paramref name="ct"/> stops it with nothing written and throws
+        /// <see cref="OperationCanceledException"/>; searches use the walk.</summary>
+        public bool BuildFmSidecar(CancellationToken ct = default)
         {
-            int built = NativeMethods.se_index_build_fm_sidecar(_handle);
-            if (built < 0) throw new SeforimEngineException(Interop.LastError());
+            ct.ThrowIfCancellationRequested();
+            using var token = NativeMethods.se_cancel_token_new();
+            using var registration = ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
+            int built = NativeMethods.se_index_build_fm_sidecar(_handle, token);
+            if (built < 0) throw Interop.Fail(Interop.LastError());
             return built == 1;
         }
 
@@ -326,8 +331,8 @@ namespace KitveiHakodesh.Search
                 throw new SeforimEngineException(Interop.LastError());
         }
 
-        /// <summary>Stops the background merge (a repack at once, a plain merge already running
-        /// is waited for); its record stays, so the next open or start restarts it.</summary>
+        /// <summary>Stops the background merge at its next check; its record stays, so the next open or start
+        /// restarts it.</summary>
         public void StopBackgroundMerge()
         {
             if (NativeMethods.se_index_stop_background_merge(_handle) != 0)
@@ -652,8 +657,17 @@ namespace KitveiHakodesh.Search
         public void Rollback() => Interop.Check(NativeMethods.se_writer_rollback(_handle));
 
         /// <summary>Commits pending adds and deletes (keeping the last payload), merges
-        /// all segments into one (for a shipped, read-mostly index) and closes the writer.</summary>
-        public void MergeAndClose() => Interop.Check(NativeMethods.se_writer_merge_and_close(_handle.Detach()));
+        /// all segments into one (for a shipped, read-mostly index) and closes the writer.
+        /// Cancelling <paramref name="ct"/> stops the merge at its next check: the index keeps its
+        /// segments and its last commit, the writer is closed, and <see cref="OperationCanceledException"/> is
+        /// thrown. Cancelled before the call: nothing starts and the writer stays open.</summary>
+        public void MergeAndClose(CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var token = NativeMethods.se_cancel_token_new();
+            using var registration = ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
+            Interop.Check(NativeMethods.se_writer_merge_and_close(_handle.Detach(), token));
+        }
 
         /// <summary>
         /// Re-sorts the index into a new catalog order and closes the writer (optional; a

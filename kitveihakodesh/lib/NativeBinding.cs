@@ -198,7 +198,7 @@ namespace KitveiHakodesh.Search.Native
         public static extern IntPtr se_index_info(IndexHandle index);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int se_index_build_fm_sidecar(IndexHandle index);
+        public static extern int se_index_build_fm_sidecar(IndexHandle index, CancelTokenHandle token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_index_has_fm_sidecar(IndexHandle index);
@@ -322,7 +322,7 @@ namespace KitveiHakodesh.Search.Native
         public static extern int se_writer_rollback(WriterHandle writer);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int se_writer_merge_and_close(IntPtr writer);
+        public static extern int se_writer_merge_and_close(IntPtr writer, CancelTokenHandle token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_resort_progress_new();

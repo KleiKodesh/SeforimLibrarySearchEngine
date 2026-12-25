@@ -26,7 +26,8 @@ T runInBackgroundPriority<T>(T Function() body) {
   }
 }
 
-/// Cancels a search (Otzaria's cancellation token). One token per search;
+/// Cancels a search (Otzaria's cancellation token), or a merge, a re-sort or a
+/// sidecar build. One token per search or build;
 /// it cannot be reset. [cancel] returns at once; the search notices at its
 /// next check. From another isolate, pass [address] and call
 /// [SearchCancelToken.cancelAt].
@@ -34,6 +35,10 @@ final class SearchCancelToken implements Finalizable {
   SearchCancelToken() : handle = SeforimNative.instance.cancelTokenNew() {
     SeforimNative.instance.cancelTokenFinalizer.attach(this, handle);
   }
+
+  /// The token of another isolate by its [address]: that isolate keeps its
+  /// object alive while this one is used.
+  SearchCancelToken.at(int address) : handle = Pointer.fromAddress(address);
 
   /// The native token (kept alive by this object and by the sessions using it).
   final Pointer<Void> handle;
@@ -312,9 +317,11 @@ final class SeforimIndex implements Finalizable {
   /// segment: call after [IndexWriter.mergeAndClose]. Idempotent. Returns
   /// false (nothing built; searches use the walk) when the index has several
   /// segments or no terms. Throws (with the engine's reason) when the sidecar
-  /// cannot be built: a failure is never silent.
-  bool buildFmSidecar() {
-    final r = _n.indexBuildFmSidecar(handle);
+  /// cannot be built: a failure is never silent. [cancel] stops it
+  /// ([SearchCancelledException]): nothing is written, searches use the walk
+  /// until the next call or the engine's automatic rebuild.
+  bool buildFmSidecar({SearchCancelToken? cancel}) {
+    final r = _n.indexBuildFmSidecar(handle, cancel?.handle ?? nullptr);
     if (r < 0) throw _n.error();
     return r == 1;
   }
@@ -447,9 +454,8 @@ final class SeforimIndex implements Finalizable {
     if (_n.indexWaitBackgroundMerge(handle) != 0) throw _n.error();
   }
 
-  /// Stops the background merge (a repack at once, a plain merge already
-  /// running is waited for); its record stays, so the next open or start
-  /// restarts it.
+  /// Stops the background merge at its next check; its record stays, so the
+  /// next open or start restarts it.
   void stopBackgroundMerge() {
     if (_n.indexStopBackgroundMerge(handle) != 0) throw _n.error();
   }
@@ -724,12 +730,14 @@ final class IndexWriter implements Finalizable {
   }
 
   /// Commits pending adds and deletes (keeping the last payload), merges all
-  /// segments into one and closes the writer.
-  void mergeAndClose() {
+  /// segments into one and closes the writer. [cancel] stops the merge
+  /// ([SearchCancelledException]): the commit is kept, the index keeps its
+  /// segments, and the next open's background merge or merge call does it.
+  void mergeAndClose({SearchCancelToken? cancel}) {
     final h = _h;
     _n.writerCloseFinalizer.detach(this);
     _handle = nullptr; // native side frees it whatever the outcome
-    _n.checkStatus(_n.writerMergeAndClose(h));
+    _n.checkStatus(_n.writerMergeAndClose(h, cancel?.handle ?? nullptr));
   }
 
   /// Re-sorts the index into a new catalog order and closes the writer

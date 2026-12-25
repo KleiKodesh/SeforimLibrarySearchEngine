@@ -32,7 +32,7 @@ SeforimNative.load(path);                       // optional; otherwise loaded on
 final index = SeforimIndex.create(dir, const IndexOptions(positions: true, keepMarks: false));
 final w = index.openWriter(heapBytes: 50000000, threads: 0);
 w.add(LineDocument(lineId:, position:, bookId:, text:));   // bare minimum: placement comes from SQLite
-w.delete(lineId); w.commit('payload'); w.rollback(); w.mergeAndClose(); w.close();
+w.delete(lineId); w.commit('payload'); w.rollback(); w.mergeAndClose(); w.close();   // mergeAndClose(cancel: token), buildFmSidecar(cancel: token) can be stopped
 index.buildFmSidecar();  // after mergeAndClose: FM-index for leading-* words (index.hasFmSidecar)
 index.info();                                   // IndexInfo(numLines, positions, keepMarks, payload)
 SeforimIndex.exists(dir); SeforimIndex.open(dir); SeforimIndex.nativeVersion;

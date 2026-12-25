@@ -290,7 +290,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         /// while another program holds it, then deciding on what that program left), a full build when the folder
         /// needs one (<see cref="OtzariaIndexFormat.NeedsBuild"/>), else the per-book update
         /// (<see cref="OtzariaBookUpdates.UpdateChangedBooks"/>, waiting for its background merge), and a full build
-        /// when the update cannot serve the change. Synchronous; run it on a background thread.
+        /// when the update cannot serve the change. Synchronous; run it on a background thread. A cancel in a merge
+        /// or in the sidecar build keeps what was committed, searchable; the merge is done by the next open.
         /// </summary>
         public static OtzariaEnsureResult Ensure(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress = null,
             CancellationToken ct = default, string owner = DefaultLockOwner, Action<string>? log = null)
@@ -318,7 +319,12 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             {
                 progress?.Report(new OtzariaBuildProgress("updating", 0, 0));
                 report = OtzariaBookUpdates.UpdateChangedBooks(index, db, log, ct: ct);
-                if (report.Applicable && report.MergeStarted) index.WaitBackgroundMerge();
+                // also a merge the open restarted (a build cancelled in its merge)
+                if (report.Applicable && (report.MergeStarted || index.BackgroundMergeRunning))
+                {
+                    using (ct.Register(index.StopBackgroundMerge)) index.WaitBackgroundMerge();
+                    ct.ThrowIfCancellationRequested();
+                }
             }
             if (!report.Applicable)
             {
@@ -384,6 +390,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             // The engine's create empties the folder, or replaces the index in place at the first commit while
             // another program has it open: never a folder delete.
             var index = SeforimIndex.Create(directory, OtzariaIndexFormat.Options());
+            bool complete = false;
             try
             {
                 var w = index.OpenWriter();
@@ -417,6 +424,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                     }
                     string payload = OtzariaIndexFormat.BuildPayload(position, fingerprint, db.HasNotes);
                     w.Commit(hashes == null ? payload : OtzariaBookUpdates.WithBookRecord(payload, hashes, counts, order));
+                    complete = true;
                 }
                 catch
                 {
@@ -425,17 +433,19 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                     throw;
                 }
                 progress?.Report(new OtzariaBuildProgress("indexing", position, total));
-                if (ct.IsCancellationRequested)
-                {
-                    w.Dispose();
-                    ct.ThrowIfCancellationRequested();
-                }
                 progress?.Report(new OtzariaBuildProgress("merging", 0, 0));
-                w.MergeAndClose();
+                using (w) w.MergeAndClose(ct);
                 progress?.Report(new OtzariaBuildProgress("sidecar", 0, 0));
-                index.BuildFmSidecar();
+                index.BuildFmSidecar(ct);
                 progress?.Report(new OtzariaBuildProgress("done", position, total,
                     skipped.Count > 0 ? skipped.Count + " lines skipped (indexed empty)" : null));
+            }
+            catch (OperationCanceledException) when (complete)
+            {
+                // cancelled in the merge or the sidecar build: every line is committed and searchable. The next open
+                // merges it in the background; a missing sidecar is rebuilt by the first search that wants it
+                index.Dispose();
+                throw;
             }
             catch
             {

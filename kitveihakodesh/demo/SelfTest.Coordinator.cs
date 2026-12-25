@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using KitveiHakodesh.SeforimDbReading.FullTextSearch;
+using KitveiHakodesh.SeforimDbReading.OtzariaIndex;
 using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo
@@ -50,6 +51,107 @@ namespace SeforimSearch.Demo
             Check(engine.SubstringCandidates("!!!", new[] { (1, 0, 10) }) == null, "no indexable term: declined");
             Check(engine.Index.FindSubstringCandidates("a", new[] { (b1, b1 + 9) }, 2, CancellationToken.None) == null, "over the cap: declined");
             Check(engine.Index.FindSubstringCandidates("a", new[] { (b1, b1 + 9) }, 3, CancellationToken.None)!.Count == 10, "at the cap: answered");
+        }
+
+        /// <summary>A cancel asked after the final merge, or the sidecar build, has started stops it (the mistake
+        /// it catches: the token is only looked at between the stages, so the build runs to its end). The index then
+        /// opens with every line, and the next build merges it and builds the sidecar.</summary>
+        private static void BuildCancelledLate(string db, string dir)
+        {
+            const int Lines = 30_000, WordsPerLine = 10;
+            string copy = Path.Combine(dir, "build-cancelled.db"), index = Path.Combine(dir, "index-build-cancelled");
+            File.Copy(db, copy, overwrite: true);
+            using (var conn = new SqliteConnection($"Data Source={copy};Pooling=False"))
+            {
+                conn.Open();
+                using var tx = conn.BeginTransaction();
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO line (id, bookId, lineIndex, content, heRef) VALUES ($id, 1, $i, $t, '')";
+                var id = cmd.Parameters.Add("$id", SqliteType.Integer);
+                var i = cmd.Parameters.Add("$i", SqliteType.Integer);
+                var t = cmd.Parameters.Add("$t", SqliteType.Text);
+                for (int k = 0; k < Lines; k++)
+                {
+                    id.Value = 100_000 + k;
+                    i.Value = LinesPerBook + k;
+                    // many different words: the merge and the sidecar then take long enough to be cancelled inside
+                    t.Value = "omega " + string.Join(" ", Enumerable.Range(0, WordsPerLine).Select(n => "q" + (k * WordsPerLine + n) * 7919L % 1_000_003));
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            int Segments()
+            {
+                using var meta = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(index, "meta.json")));
+                return meta.RootElement.GetProperty("segments").GetArrayLength();
+            }
+            void Build(string? cancelAfterStage, List<string> stages)
+            {
+                using var engine = new SeforimDbFtsEngine(index, new SeforimDbSqliteDataSource(copy));
+                using var cts = new CancellationTokenSource();
+                engine.Index.BuildLines(ct: cts.Token, linesPerCommit: 5000, heapBytes: 60_000_000, onStage: (stage, _) =>
+                {
+                    stages.Add(stage);
+                    // the next stage starts when this returns
+                    if (cancelAfterStage != null && stage.StartsWith(cancelAfterStage, StringComparison.Ordinal)) cts.CancelAfter(1);
+                });
+            }
+            foreach (var (after, cancelled) in new[] { ("indexing", "merge"), ("merge", "FM-index") })
+            {
+                if (Directory.Exists(index)) Directory.Delete(index, true);
+                var stages = new List<string>();
+                Check(Throws<OperationCanceledException>(() => Build(after, stages)), "cancelled after " + after + ": " + string.Join(" / ", stages));
+                Check(!stages.Any(s => s.StartsWith(cancelled, StringComparison.Ordinal)), "the stage did not finish: " + string.Join(" / ", stages));
+                Check(Segments() > 1 == (after == "indexing"), after + ": segments " + Segments());
+                using (var opened = KitveiHakodesh.Search.SeforimIndex.OpenNoMerge(index))
+                {
+                    Check(!opened.HasFmSidecar, "no sidecar");
+                    using var s = opened.Search(new KitveiHakodesh.Search.SearchOptions(FtsQuerySyntax.Terms("omega")));
+                    Check(s.AllHits().Count() == Lines, "every line is found after the cancel");
+                }
+                Build(null, stages);
+                using (var opened = KitveiHakodesh.Search.SeforimIndex.OpenNoMerge(index))
+                {
+                    Check(Segments() == 1 && opened.HasFmSidecar, "the next build finishes: segments " + Segments());
+                    using var s = opened.Search(new KitveiHakodesh.Search.SearchOptions(FtsQuerySyntax.Terms("omega")));
+                    Check(s.AllHits().Count() == Lines, "every line is found after the next build");
+                }
+            }
+        }
+
+        /// <summary>A cancel in the merge or the sidecar build of an Otzaria-format build keeps the finished index
+        /// (the mistake it catches: every cancel empties the folder, so the whole build runs again).</summary>
+        private static void OtzariaBuildCancelledLate(string db, string dir)
+        {
+            string index = Path.Combine(dir, "otzaria-index-cancelled");
+            (long Lines, bool Sidecar) State()
+            {
+                using var i = KitveiHakodesh.Search.SeforimIndex.OpenNoMerge(index);
+                return (i.NumLines, i.HasFmSidecar);
+            }
+            OtzariaIndexBuilder.Build(db, index);
+            var whole = State();
+            Check(whole.Lines > 0 && whole.Sidecar, "a whole build: " + whole);
+            foreach (string stage in new[] { "merging", "sidecar" })
+            {
+                using var cts = new CancellationTokenSource();
+                // reported right before the native call
+                var cancel = new OnReport(p => { if (p.Stage == stage) cts.Cancel(); });
+                Check(Throws<OperationCanceledException>(() => OtzariaIndexBuilder.Build(db, index, cancel, cts.Token)), "cancelled in " + stage);
+                Check(!OtzariaIndexFormat.NeedsBuild(index), stage + ": the index is kept");
+                var kept = State();
+                Check(kept == (whole.Lines, false), stage + ": every line, no sidecar: " + kept);
+                var e = OtzariaIndexBuilder.Ensure(db, index);
+                Check(e.Outcome == OtzariaEnsureOutcome.Kept, stage + ": nothing to build again: " + e);
+            }
+        }
+
+        private sealed class OnReport : IProgress<OtzariaBuildProgress>
+        {
+            private readonly Action<OtzariaBuildProgress> _report;
+            public OnReport(Action<OtzariaBuildProgress> report) { _report = report; }
+            public void Report(OtzariaBuildProgress p) => _report(p);
         }
 
         private static FtsIndexStatus WaitTerminal(SeforimDbFtsIndexCoordinator c)

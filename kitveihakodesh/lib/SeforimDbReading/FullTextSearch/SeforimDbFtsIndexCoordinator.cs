@@ -392,7 +392,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         }
 
         /// <summary>Graceful shutdown: no new build from here on; the build in flight is
-        /// cancelled and awaited (its last commit keeps it resumable), live searches cancelled.</summary>
+        /// cancelled and awaited, its final merge and sidecar build included (its last commit keeps
+        /// it resumable), live searches cancelled.</summary>
         public void Shutdown()
         {
             Task? build;

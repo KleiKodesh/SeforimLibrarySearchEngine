@@ -603,7 +603,7 @@ and keeps the libraries as workflow artifacts only (no release, no pin).
 
 Our tantivy copy is upstream 0.27.0 (commit `67889269`) plus the changes below,
 most in `src/query/` and `src/termdict/`; the indexer (re-ordered merges
-`merge_reordered`, low-priority worker and merge threads, `skip_identity_remap`),
+`merge_with`, low-priority worker and merge threads, `skip_identity_remap`),
 the reader (page warmers) and the directory are changed too (`engine/tantivy/CHANGELOG.md`
 lists every change). Opt-in, except three that are on by default: every
 `AutomatonWeight` scorer reads its terms' postings as a windowed union (`WindowedTermUnion`,
@@ -736,13 +736,14 @@ is clean, and CHANGELOG.md has the entry.
    flush). Public, for any thread of the application.
 7. **Reordering merge** (`indexer/reorder.rs`, `merger.rs`, the postings / store /
    fast-field merge plugins; issue #29 follow-up).
-   - *What:* `IndexWriter::merge_reordered(segment_ids, plan, control)` merges segments
+   - *What:* `IndexWriter::merge_with(segment_ids, plan, control, background)` merges segments
      into one segment whose docs are in the order a caller's plan gives (any permutation
      of the alive docs), and can replace the values of `u64` fast fields on the way (the
      sort field renumbered, so an index with `sort_by_field` stays sorted; a plan against
      the sort field is refused). `ReorderControl` cancels it (the merge then fails and
      the index keeps its segments) and reports progress (plan, postings terms, store, fast
-     fields). Background priority when the writer has `low_priority_threads`.
+     fields). Without a plan it is a plain merge with a cancel and the postings' progress.
+     `background`: background priority when the writer has `low_priority_threads`.
    - *Why:* a catalog order change (books moving in the tree) re-sorts the whole index
      without re-indexing: one merge instead of a full build (see "Re-sort into a new
      catalog order" below).
@@ -1137,6 +1138,17 @@ way: every query, collector and statistic sees one index with more segments.
   payload as the host's pending/done record (e.g. the last finished book) to resume.
   The book's delete is one call, `LineWriter::delete_book` (issue #29, below). Tested in
   `dev/engine-tests/book_update_atomicity.rs`.
+- **Cancelling a merge or a sidecar build** (issue #55 item 199). `LineWriter::merge_all_cancellable`
+  and `LineIndex::build_fm_sidecar_cancellable` take a `CancelToken` (C ABI: the last argument of
+  `se_writer_merge_and_close` and `se_index_build_fm_sidecar`, null = none; C# a `CancellationToken`;
+  Dart `cancel:`). The merge fails with `Cancelled`: the commit is kept, the index keeps its
+  segments, the partial files are removed, and the next open's background merge or merge call
+  does it. The sidecar build writes nothing: searches walk the dictionary until the next build or
+  the automatic repair. Checked every 4096 terms of the postings, once per 65,536 docs or stacked segment
+  of the doc store and between the segment's parts (one term's postings and the fast fields are
+  not interrupted inside); every 65,536 terms and between the stages of the sidecar. A full build's
+  merges as it went and the background merge stop the same way. A merge tantivy's own merge
+  policy started before (a writer of an update) is not cancelled; it finishes on its thread.
 - **Per-book updates and the background merge** (issue #29, Otzaria's rule). Engine:
   `LineWriter::delete_book(book_id)` deletes every line of a book (a delete query on the
   `book_id` fast field, no new index field; C ABI `se_writer_delete_book`, C#
@@ -1146,25 +1158,22 @@ way: every query, collector and statistic sees one index with more segments.
   `LineIndex::start_background_merge(book_order)` runs the FULL merge to one segment on its
   own thread at background priority, then rebuilds the FM sidecar; searches go on and switch
   to the merged segment when it is published (atomic). No book order = a plain merge
-  (positions kept; same memory as `merge_all`, scheduled through a merge-everything merge
-  policy so it runs on tantivy's merge thread in the background mode; not interruptible
-  once started). A book order = a REPACK: the re-sort's one reordering merge (above, same
+  (positions kept; same memory as `merge_all`; it runs on tantivy's merge thread in the
+  background mode). A book order = a REPACK: the re-sort's one reordering merge (above, same
   memory as a plain merge) that renumbers every position densely in that order. The
   request is recorded in `background_merge.json` beside the index and removed when done;
   `LineIndex::open` restarts an unfinished one, or merges an index left with several
   segments (resumability = restart: a merge is atomic, partial files go at the next
   writer's garbage collection; best effort, a read-only index still opens). The merge is
   per index directory in the process: a merge left running by a closed handle is still
-  stopped or waited for by the next handle's writer, and closing one handle while another of
+  stopped and waited for by the next handle's writer, and closing one handle while another of
   the same directory is open leaves the merge running (only the last handle's close cancels
   it; issue #55 item 82). `resume_background_merge` leaves a merge that is already running
   alone and returns false (item 81); a wait on a merge waits for that run only, never for a
-  later one (item 83); a cancelled merge stops before and during its sidecar build (item 90). A host that opens a writer while a
-  plain merge runs waits for it (minutes on the full DB).
+  later one (item 83); a cancelled merge stops before and during its sidecar build (item 90).
   `record_background_merge` records without starting (a host records a repack BEFORE its
-  update, so a crash mid-update still repacks). Opening a writer stops a running merge first
-  (a repack at its next check, a running plain merge is waited for), so the one-writer rule
-  holds. C ABI `se_index_start_background_merge(index, ids|null, count, flags)` (flag 1 =
+  update, so a crash mid-update still repacks). Opening a writer stops a running merge first,
+  at its next check (below), so the one-writer rule holds. C ABI `se_index_start_background_merge(index, ids|null, count, flags)` (flag 1 =
   record only), `se_index_background_merge_state` (bit 0 running, bit 1 pending),
   `se_index_wait_background_merge`, `se_index_stop_background_merge` (ABI 9); C#
   `SeforimIndex.StartBackgroundMerge` / `RecordBackgroundMerge` / `BackgroundMergeRunning` /

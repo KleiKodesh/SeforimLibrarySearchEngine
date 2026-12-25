@@ -498,7 +498,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // per-book update refuses it (UpdateChangedBooks)
             if (state != null && state.Fingerprint == fingerprint && state.Complete && (state.Books != null || _buildBooks == null))
             {
-                MergeSegments(heapBytes); // indexes built before merging existed
+                MergeSegments(heapBytes, ct); // its merge or sidecar was cancelled, or an update left segments
                 return;
             }
 
@@ -664,14 +664,12 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // over 37 segments).
             if (state.Complete)
             {
-                // a cancel asked by now stops here (issue #55 item 199): the index is complete;
-                // its next open merges it in the background and the sidecar repair rebuilds the
-                // sidecar. A merge or sidecar build already running is not interrupted.
-                ct.ThrowIfCancellationRequested();
-                writer.MergeAndClose();
+                // a cancel stops the merge and the sidecar build too (issue #55 item 199): the index is
+                // complete since the commit above. Its next open merges it in the background, the
+                // sidecar repair rebuilds the sidecar, and BuildLines finishes both (MergeSegments).
+                writer.MergeAndClose(ct);
                 Stage("merge into one segment", stage);
-                ct.ThrowIfCancellationRequested();
-                BuildFmSidecarReported(stage);
+                BuildFmSidecarReported(stage, ct);
             }
         }
 
@@ -741,11 +739,11 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         /// built (with its time), not built (several segments or no terms), or FAILED
         /// with the engine's reason (then rethrown: never a silent skip; the index itself
         /// is complete and searches use the walk until the sidecar is rebuilt).</summary>
-        private void BuildFmSidecarReported(System.Diagnostics.Stopwatch stage)
+        private void BuildFmSidecarReported(System.Diagnostics.Stopwatch stage, CancellationToken ct)
         {
             bool built;
-            try { built = Engine().BuildFmSidecar(); }
-            catch (Exception e)
+            try { built = Engine().BuildFmSidecar(ct); }
+            catch (Exception e) when (!(e is OperationCanceledException))
             {
                 Stage("FM-index sidecar FAILED: " + e.Message, stage);
                 throw;
@@ -756,12 +754,13 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         /// <summary>Merges the index into one segment if it has several (a no-op
         /// otherwise) and builds the FM-index sidecar over it (FtsLib's
         /// <c>BuildFmSidecar</c>; skipped when it already matches). Call after
-        /// updates when the index is mostly read.</summary>
-        public void MergeSegments(long heapBytes = 0)
+        /// updates when the index is mostly read. A cancel leaves the index as it was, or merged
+        /// without its sidecar.</summary>
+        public void MergeSegments(long heapBytes = 0, CancellationToken ct = default)
         {
             using (var writer = heapBytes > 0 ? Engine().OpenWriter(heapBytes) : Engine().OpenWriter())
-                writer.MergeAndClose();
-            if (!Engine().HasFmSidecar) BuildFmSidecarReported(System.Diagnostics.Stopwatch.StartNew());
+                writer.MergeAndClose(ct);
+            if (!Engine().HasFmSidecar) BuildFmSidecarReported(System.Diagnostics.Stopwatch.StartNew(), ct);
         }
 
         public void Dispose()

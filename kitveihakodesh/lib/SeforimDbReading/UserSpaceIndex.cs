@@ -662,12 +662,13 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             _dirty = false;
         }
 
-        /// <summary>Merges the index into one segment (keeping the last commit) and closes the writer.</summary>
-        public void MergeAndClose()
+        /// <summary>Merges the index into one segment (keeping the last commit) and closes the writer
+        /// (<see cref="SeforimIndexWriter.MergeAndClose"/>, its cancel too).</summary>
+        public void MergeAndClose(System.Threading.CancellationToken ct = default)
         {
             NoOpenDocument();
             if (_dirty) Commit();
-            Writer.MergeAndClose();
+            Writer.MergeAndClose(ct);
         }
 
         /// <summary>Closes the writer, discarding anything uncommitted.</summary>

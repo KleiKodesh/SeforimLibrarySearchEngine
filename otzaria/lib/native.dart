@@ -69,7 +69,7 @@ const String engineBusyPrefix = 'busy: ';
 /// True when [error] is the engine's busy error ([EngineErrorKind.busy]).
 bool isEngineBusy(Object error) => error is SeforimEngineException && error.errorKind == EngineErrorKind.busy;
 
-/// Thrown when a search's [SearchCancelToken] was cancelled.
+/// Thrown when the [SearchCancelToken] of a search, a merge or a sidecar build was cancelled.
 class SearchCancelledException extends SeforimEngineException {
   SearchCancelledException(super.message) : super(errorKind: EngineErrorKind.cancelled);
   @override
@@ -152,8 +152,8 @@ final class SeforimNative {
             Pointer<Uint8> Function(Pointer<Uint8>, int, Pointer<Size>)>('se_reduce_paired_readings'),
         bytesFree = lib.lookupFunction<Void Function(Pointer<Uint8>, Size), void Function(Pointer<Uint8>, int)>(
             'se_bytes_free'),
-        indexBuildFmSidecar = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-            'se_index_build_fm_sidecar'),
+        indexBuildFmSidecar = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>),
+            int Function(Pointer<Void>, Pointer<Void>)>('se_index_build_fm_sidecar'),
         indexHasFmSidecar = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
             'se_index_has_fm_sidecar'),
         indexSetFmAutoRepair = lib.lookupFunction<Int32 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>(
@@ -224,8 +224,8 @@ final class SeforimNative {
             int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_commit'),
         writerRollback = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
             'se_writer_rollback'),
-        writerMergeAndClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-            'se_writer_merge_and_close'),
+        writerMergeAndClose = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>),
+            int Function(Pointer<Void>, Pointer<Void>)>('se_writer_merge_and_close'),
         writerResortAndClose = lib.lookupFunction<
             Int64 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Void>, Pointer<Void>),
             int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Void>, Pointer<Void>)>(
@@ -324,7 +324,7 @@ final class SeforimNative {
   final Pointer<Utf8> Function(Pointer<Void>) indexInfo;
   final Pointer<Uint8> Function(Pointer<Uint8>, int, Pointer<Size>) reducePairedReadings;
   final void Function(Pointer<Uint8>, int) bytesFree;
-  final int Function(Pointer<Void>) indexBuildFmSidecar;
+  final int Function(Pointer<Void>, Pointer<Void>) indexBuildFmSidecar;
   final int Function(Pointer<Void>) indexHasFmSidecar;
   final int Function(Pointer<Void>, int) indexSetFmAutoRepair;
   final int Function(Pointer<Void>) indexFmSidecarRebuilding;
@@ -362,7 +362,7 @@ final class SeforimNative {
       Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Pointer<Pointer<Uint8>>, Pointer<Size>, int) countBatchPairs;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) writerCommit;
   final int Function(Pointer<Void>) writerRollback;
-  final int Function(Pointer<Void>) writerMergeAndClose;
+  final int Function(Pointer<Void>, Pointer<Void>) writerMergeAndClose;
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Void>, Pointer<Void>) writerResortAndClose;
   final Pointer<Void> Function() resortProgressNew;
   final int Function(Pointer<Void>, Pointer<Uint32>, Pointer<Uint64>, Pointer<Uint64>) resortProgressGet;

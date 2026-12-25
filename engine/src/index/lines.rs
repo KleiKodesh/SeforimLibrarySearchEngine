@@ -528,8 +528,7 @@ impl Drop for LineIndex {
     fn drop(&mut self) {
         self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         // the last handle on the directory: its background merge stops at
-        // its next check (a plain merge already running finishes; it
-        // publishes atomically). Another handle still open keeps it running.
+        // its next check. Another handle still open keeps it running.
         self.bg.release_handle();
     }
 }
@@ -813,6 +812,15 @@ impl LineIndex {
     /// through the FST walk). Err when it cannot be built (reported, never
     /// a silent skip).
     pub fn build_fm_sidecar(&self) -> Result<bool> {
+        self.build_fm_sidecar_cancellable(None)
+    }
+
+    /// [`Self::build_fm_sidecar`] that `cancel` stops ([`crate::Error::Cancelled`]):
+    /// nothing is written and searches walk the dictionary; the sidecar is
+    /// built by the next call or by the automatic repair of the next search
+    /// that wants it. The token is checked every 65,536 terms and between
+    /// the build's stages.
+    pub fn build_fm_sidecar_cancellable(&self, cancel: Option<&crate::CancelToken>) -> Result<bool> {
         // the single-threaded tail of a build: normal priority even when the
         // calling thread opted into background mode (throttled, it drags)
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
@@ -820,19 +828,10 @@ impl LineIndex {
         self.refuse_read_only()?;
         // a sidecar is written by the update lock's holder
         let _update = crate::index::locks::update::take(&self.dir, crate::index::locks::update::Phase::Writing, None)?;
-        self.reader.reload()?;
-        // one build at a time (a background rebuild may be running)
-        let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
         // the sidecar's own peak (crate::throttle::ram_cleanup)
         crate::throttle::ram_cleanup::release_heap();
-        let built = crate::index::fm_index::file::build(&self.reader.searcher(), self.fields.text, &self.dir);
-        // a search during the build may have cached the file being replaced
-        self.fm.clear();
-        // an explicit build is a new chance for the automatic one too
-        self.fm_repair.reset();
-        built
+        self.parts().build_fm_sidecar(cancel)
     }
 
     /// True when a sidecar matching the current single segment exists.
@@ -1182,7 +1181,7 @@ impl LineIndex {
         low_priority: bool,
     ) -> Result<LineWriter> {
         // one writer per index: a running background merge holds it, so it
-        // stops first (a plain merge already running is waited for)
+        // stops first, at its next check
         self.refuse_read_only()?;
         self.bg.stop();
         self.parts().writer_with(heap_bytes, num_threads, low_priority, crate::index::locks::update::Phase::Writing)
@@ -1249,10 +1248,11 @@ impl WriterParts {
         Ok(self.index.searchable_segment_ids()?.len())
     }
 
-    /// [`LineIndex::build_fm_sidecar`] for the background merge (same lock
-    /// and cache rules, at the calling thread's priority).
+    /// The sidecar build of [`LineIndex::build_fm_sidecar_cancellable`] and
+    /// the background merge, at the calling thread's priority.
     pub(crate) fn build_fm_sidecar(&self, cancel: Option<&crate::CancelToken>) -> Result<bool> {
         self.reader.reload()?;
+        // one build at a time (a background rebuild may be running)
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         let flag = cancel.map(|c| c.flag());
@@ -1261,7 +1261,9 @@ impl WriterParts {
             self.fm.clear();
             return Err(crate::Error::Cancelled);
         }
+        // a search during the build may have cached the file being replaced
         self.fm.clear();
+        // a build asked for is a new chance for the automatic one too
         self.fm_repair.reset();
         built
     }
@@ -1384,6 +1386,7 @@ impl WriterParts {
             writer.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
+                control: Default::default(),
                 ranges: Default::default(),
                 _trim: crate::throttle::ram_cleanup::BuildTrim::start(&self.dir),
             });
@@ -1467,7 +1470,14 @@ fn segments_moved(index: &Index, ids: &[tantivy::index::SegmentId]) -> bool {
 /// was already running can still take a segment, then the list is read again.
 /// An I/O error that may pass (a file held for a moment on Windows) is tried
 /// again up to 5 times, any other one (e.g. disk full) is returned at once.
-pub(crate) fn merge_to_one(writer: &mut IndexWriter) -> Result<()> {
+/// `control` cancels it ([`crate::Error::Cancelled`]: the segments stay as they were; the
+/// caller's garbage collection removes the partial files). `background`: at
+/// background priority when the writer is a low-priority one.
+pub(crate) fn merge_to_one(
+    writer: &mut IndexWriter,
+    control: &tantivy::indexer::ReorderControl,
+    background: bool,
+) -> Result<()> {
     let (mut moved, mut held) = (0, 0);
     loop {
         let metas = writer.index().searchable_segment_metas()?;
@@ -1475,7 +1485,10 @@ pub(crate) fn merge_to_one(writer: &mut IndexWriter) -> Result<()> {
             return Ok(());
         }
         let ids: Vec<_> = metas.iter().map(|m| m.id()).collect();
-        let Err(e) = writer.merge(&ids).wait() else { return Ok(()) };
+        let Err(e) = writer.merge_with(&ids, None, control.clone(), background).wait() else { return Ok(()) };
+        if control.is_cancelled() {
+            return Err(crate::Error::Cancelled);
+        }
         let e = crate::Error::from(e);
         // `segments_moved` waits 500 ms: the pause before either retry
         if moved < 20 && segments_moved(writer.index(), &ids) {
@@ -1567,6 +1580,8 @@ fn scope_before_in(searcher: &Searcher, f: LineFields, group: u64, sort: u64) ->
 struct FullBuild {
     /// The merges this writer started, with their segments.
     merges: Vec<(Vec<tantivy::index::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
+    /// Stops them all when the final merge is cancelled.
+    control: tantivy::indexer::ReorderControl,
     /// Each committed segment's position range and docs, by segment id.
     ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
     /// Keeps the mapping trimmer running while the build writer is open.
@@ -2073,8 +2088,8 @@ impl LineWriter {
                         run[0].0, run[3].1
                     );
                 }
-                let merge = self.writer.merge(&ids);
                 if let Some(fb) = self.full_build.as_mut() {
+                    let merge = self.writer.merge_with(&ids, None, fb.control.clone(), false);
                     fb.merges.push((ids, merge));
                 }
                 i += 4;
@@ -2217,7 +2232,7 @@ impl LineWriter {
             if let Some(p) = progress.clone() {
                 control = control.on_progress(move |stage, done, total| p(stage.into(), done, total));
             }
-            match self.writer.merge_reordered(&ids, plan, control).wait() {
+            match self.writer.merge_with(&ids, Some(plan), control, true).wait() {
                 Ok(meta) => break meta.map_or(0, |m| m.num_docs() as u64),
                 Err(_) if flag.is_cancelled() => {
                     self.reader.after_write();
@@ -2269,24 +2284,10 @@ impl LineWriter {
         Ok(lines)
     }
 
-    /// [`Self::merge_all`] at background priority (issue #29): a merge policy
-    /// that merges every segment into one schedules the merge at the commit,
-    /// so it runs on tantivy's merge thread in the background mode (this
-    /// writer must be low priority; an explicit merge always runs at normal
-    /// priority). Same memory as [`Self::merge_all`]. Not cancellable once
-    /// started (it publishes atomically). The merged-away files are
-    /// collected by the caller with a new writer (the merge lands while this
-    /// one waits).
-    pub(crate) fn merge_all_in_background(mut self) -> Result<()> {
-        let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
-        self.writer.set_merge_policy(Box::new(MergeEverything));
-        self.commit(payload.as_deref())?;
-        let reader = self.reader.clone();
-        // a merge that failed (e.g. disk full) is the error: the record stays
-        let waited = self.writer.wait_merging_threads();
-        reader.after_write();
-        waited?;
-        Ok(())
+    /// [`Self::merge_all_cancellable`] at background priority (issue #29; this
+    /// writer must be low priority).
+    pub(crate) fn merge_all_in_background(self, cancel: &crate::CancelToken) -> Result<()> {
+        self.merge_into_one(Some(cancel), None, true)
     }
 
     /// Closes the writer and WAITS for its merges still running (a plain
@@ -2319,11 +2320,45 @@ impl LineWriter {
     /// Pending adds and deletes are committed first (as Otzaria's optimize and
     /// FtsLib do), keeping the last committed payload, so nothing queued is
     /// lost when the writer closes.
-    pub fn merge_all(mut self) -> Result<()> {
+    pub fn merge_all(self) -> Result<()> {
+        self.merge_all_cancellable(None, None)
+    }
+
+    /// [`Self::merge_all`] that `cancel` stops ([`crate::Error::Cancelled`]):
+    /// the commit is kept, the index keeps the segments it had, the partial
+    /// files are removed and the writer is closed; a later merge
+    /// ([`LineIndex::resume_background_merge`], which an open runs, or another
+    /// `merge_all`) does it again. A full build's merges as it went stop too.
+    /// The token is checked every 4096 terms, once per 65,536 docs or
+    /// stacked segment of the stored fields and between the segment's parts
+    /// (tantivy `IndexWriter::merge_with`), never per line. `progress` is
+    /// called from the merge thread (stage `Postings`: terms done of all).
+    pub fn merge_all_cancellable(
+        self,
+        cancel: Option<&crate::CancelToken>,
+        progress: Option<crate::index::sort::ResortProgressFn>,
+    ) -> Result<()> {
+        self.merge_into_one(cancel, progress, false)
+    }
+
+    fn merge_into_one(
+        mut self,
+        cancel: Option<&crate::CancelToken>,
+        progress: Option<crate::index::sort::ResortProgressFn>,
+        background: bool,
+    ) -> Result<()> {
+        let mut control = tantivy::indexer::ReorderControl::new();
+        if let Some(c) = cancel {
+            control = control.with_cancel_flag(c.flag());
+        }
+        if let Some(p) = progress {
+            control = control.on_progress(move |stage, done, total| p(stage.into(), done, total));
+        }
         let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
-        self.commit(payload.as_deref())?;
+        // before the commit: a policy merge it started could not be cancelled
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        self.commit(payload.as_deref())?;
         // a full build: the indexing arenas are freed by the commit; hand
         // that memory back to the OS before the final merge's own peak
         if self.full_build.is_some() {
@@ -2343,8 +2378,13 @@ impl LineWriter {
         if let Some(fb) = self.full_build.as_mut() {
             let waited = std::time::Instant::now();
             let running = !fb.merges.is_empty();
-            for (_, merge) in fb.merges.drain(..) {
-                let _ = merge.wait();
+            for (_, mut merge) in fb.merges.drain(..) {
+                while let Err(running) = merge.wait_timeout(std::time::Duration::from_millis(20)) {
+                    if control.is_cancelled() {
+                        fb.control.cancel();
+                    }
+                    merge = running;
+                }
             }
             if merge_started.is_some() {
                 if running {
@@ -2356,9 +2396,9 @@ impl LineWriter {
                 Self::report_segments(self.writer.index(), self.fields.position, &self.dir, "into the final merge");
             }
         }
-        let merged = merge_to_one(&mut self.writer);
+        let merged = merge_to_one(&mut self.writer, &control, background);
         // our merge has landed (waited above): reload, then delete the
-        // merged-away files (issue #29), or a failed merge's partial ones,
+        // merged-away files (issue #29), or a failed or cancelled merge's partial ones,
         // while we still hold the writer
         self.reader.after_write();
         self.collect_garbage();
@@ -2413,19 +2453,6 @@ impl LineWriter {
             metas.len(),
             files.join(", ")
         );
-    }
-}
-
-/// Merges every segment into one (the background full merge, issue #29).
-#[derive(Debug)]
-struct MergeEverything;
-
-impl tantivy::merge_policy::MergePolicy for MergeEverything {
-    fn compute_merge_candidates(&self, segments: &[tantivy::SegmentMeta]) -> Vec<tantivy::merge_policy::MergeCandidate> {
-        if segments.len() < 2 {
-            return Vec::new();
-        }
-        vec![tantivy::merge_policy::MergeCandidate(segments.iter().map(|s| s.id()).collect())]
     }
 }
 

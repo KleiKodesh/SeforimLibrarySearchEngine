@@ -6,6 +6,7 @@
 mod base64;
 mod ffi;
 mod index {
+    mod cancelled_merge;
     mod documents;
     mod fm_index;
     mod lines;

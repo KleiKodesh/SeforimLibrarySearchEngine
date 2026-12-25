@@ -524,4 +524,159 @@ void main() {
       await lib.close();
     }
   });
+
+  /// A running search of the many lines whose next text read waits (until
+  /// `release`), and a second listener of it, grouped, with its first list.
+  Future<({StreamIterator<ResultList> first, StreamIterator<ResultList> joined, void Function() release})> joinHeld(
+      SeforimLibrary lib, RecordingSource source) async {
+    SearchOptions options() => SearchOptions(lineRegex: r'/^w1 alpha$/');
+    final searches = lib.engineSearches;
+    final first = StreamIterator(lib.search(options()));
+    expect(await first.moveNext(), isTrue);
+    final held = holdTexts(source);
+    await held.reached;
+    try {
+      final joined = StreamIterator(lib.search(options(), grouping: Grouping.sameSection));
+      // the engine's run stands still: the list is of what was found before
+      expect(await joined.moveNext(), isTrue);
+      expect(joined.current.complete, isFalse);
+      expect(joined.current.length, greaterThan(0));
+      expect(lib.engineSearches, searches + 1);
+      return (first: first, joined: joined, release: held.release);
+    } catch (_) {
+      held.release(); // a close waits for the read
+      rethrow;
+    }
+  }
+
+  // Catches: another grouping asked for mid-run that searches again, misses or
+  // repeats the hits found before it, waits for the next read to show them, or
+  // is held up by a listener that takes no lists.
+  test('another grouping of a running search joins it, with the rows of a fresh one', () async {
+    final (lib, source) = await open(large: true);
+    final (fresh, _) = await open(large: true);
+    try {
+      final (first: first, joined: joined, release: release) = await joinHeld(lib, source);
+      release();
+      while (!joined.current.complete) {
+        expect(await joined.moveNext(), isTrue);
+      }
+      final list = joined.current;
+      final want = await fresh.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), grouping: Grouping.sameSection).last;
+      expect((list.length, list.hitCount, list.groupCount), (want.length, want.hitCount, want.groupCount));
+      for (final from in [0, 4090, list.length - 20]) {
+        expect((await lib.rows(list, from, 20)).map(_card), (await fresh.rows(want, from, 20)).map(_card));
+      }
+      // the first listener took nothing meanwhile: its last list is whole too
+      while (!first.current.complete) {
+        expect(await first.moveNext(), isTrue);
+      }
+      expect(first.current.length, _many);
+      expect(await joined.moveNext(), isFalse);
+      expect(lib.engineSearches, 1);
+    } finally {
+      await lib.close();
+      await fresh.close();
+    }
+  });
+
+  // Catches: a listener that leaves (its subscription or its token) and takes
+  // the engine's run, or the other listeners, with it.
+  test('the first listener leaves; the others run to the end', () async {
+    final (lib, source) = await open(large: true);
+    try {
+      final (first: first, joined: joined, release: release) = await joinHeld(lib, source);
+      final token = SearchCancelToken();
+      final third = StreamIterator(lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), cancel: token));
+      expect(await third.moveNext(), isTrue);
+      // while the run stands still: neither waits for it
+      await first.cancel();
+      token.cancel();
+      await expectLater(third.moveNext(), throwsA(isA<SearchCancelledException>()));
+      release();
+      while (!joined.current.complete) {
+        expect(await joined.moveNext(), isTrue);
+      }
+      expect((joined.current.hitCount, joined.current.length), (_many, _many ~/ 2));
+      expect((lib.engineSearches, lib.heldSearches), (1, 1));
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: a run that goes on with no listener, and a new search that joins
+  // a run already stopped.
+  test('the last listener leaves: the engine stops', () async {
+    final (lib, source) = await open(large: true);
+    try {
+      final (first: first, joined: joined, release: release) = await joinHeld(lib, source);
+      final list = joined.current;
+      await first.cancel();
+      final gone = joined.cancel();
+      final again = lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/')).last;
+      release();
+      await gone;
+      await expectLater(lib.rows(list, 0, 10), throwsA(isA<SearchEndedError>()));
+      expect((await again).length, _many);
+      expect(lib.engineSearches, 2);
+
+      await lib.releaseMemory();
+      final (first: a, joined: b, release: go) = await joinHeld(lib, source);
+      final stopped = Future.wait([a.cancel(), b.cancel()]);
+      go();
+      await stopped;
+      final reads = source.reads;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(source.reads, reads);
+      expect(lib.heldSearches, 0);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: a joined listener that outlives the user index, or hangs.
+  test('closing the user index ends every listener of a search', () async {
+    final (lib, source) = await openWithUser();
+    try {
+      SearchOptions options() => SearchOptions(lineRegex: r'/^w1 /');
+      final held = holdTexts(source);
+      final ended = emitsThrough(emitsError(isA<SearchEndedError>()));
+      final first = expectLater(lib.search(options()), ended);
+      await held.reached;
+      final joined = expectLater(lib.search(options(), grouping: Grouping.sameSection), ended);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(lib.engineSearches, 1);
+      final closing = lib.closeUserIndex();
+      held.release();
+      await Future.wait([closing, first, joined]);
+      expect(lib.heldSearches, 0);
+      final (_, rows) = await searchRows(lib, options());
+      expect(rows.where((h) => h.userSource != null), isEmpty);
+      expect(lib.engineSearches, 2);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: a search that joins a run of the index as it was before a change.
+  test('a changed index: the same request starts its own search', () async {
+    final (lib, source) = await openWithUser();
+    try {
+      SearchOptions options() => SearchOptions(lineRegex: r'/^w1 /');
+      final before = (await lib.search(options()).last).hitCount;
+      await lib.releaseMemory();
+      final held = holdTexts(source);
+      final first = lib.search(options()).last;
+      await held.reached;
+      await lib.updateUserDocuments(put: [UserDocuments.fromText('c:/new.txt', 'w1 alpha new')]);
+      final second = lib.search(options()).last;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      held.release();
+      expect((await first).hitCount, before);
+      expect((await second).hitCount, before + 1);
+      expect(lib.engineSearches, 3);
+    } finally {
+      await lib.close();
+    }
+  });
 }

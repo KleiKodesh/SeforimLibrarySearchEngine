@@ -236,13 +236,18 @@ final class _RecentSearches {
     return e.held;
   }
 
-  /// Keeps [held] (also after it grew by a grouping). One larger than all
-  /// the room is not kept, and drops no other.
+  /// Keeps [held]. One larger than all the room is not kept, and drops no
+  /// other.
   void put(String request, String stamp, _Held held) {
     _byRequest.remove(request);
     if (_bytesOf(request, held) > maxBytes) return;
     _byRequest[request] = (stamp: stamp, held: held);
     trim();
+  }
+
+  /// [held] grew by a grouping: its room is looked at again, when it is kept.
+  void grown(String request, _Held held) {
+    if (_byRequest[request] case final e? when identical(e.held, held)) put(request, e.stamp, held);
   }
 
   /// Drops the least recently used until the rest fits.
@@ -257,33 +262,95 @@ final class _RecentSearches {
   void clear() => _byRequest.clear();
 }
 
-/// A running [SeforimLibrary.search]: its cancel token, and why it was ended
-/// from outside.
+/// A search running in the engine for every listener that asked for it.
+final class _EngineSearch {
+  final token = SearchCancelToken();
+  final held = _Held();
+  final listeners = <_SearchRun>{};
+
+  /// The order stamp of the index it reads; null when it failed before.
+  final stamp = Completer<String?>();
+  void stamped(String? value) {
+    if (!stamp.isCompleted) stamp.complete(value);
+  }
+
+  /// Completes when its session is closed: with [held] whole, or its error.
+  final done = Completer<void>()..future.ignore();
+  Future<void> get ended => done.future.then((_) {}, onError: (_) {});
+
+  void check() {
+    if (token.isCancelled) throw SearchCancelledException('search cancelled');
+  }
+}
+
+/// One listener of [SeforimLibrary.search]: its cancel token, and why it was
+/// ended. The engine's search ends when its last listener leaves.
 final class _SearchRun {
-  _SearchRun(SearchCancelToken? given)
-      : token = given ?? SearchCancelToken(),
-        _ownsToken = given == null;
+  _SearchRun(this._cancel) {
+    _cancel?.whenCancelled.then((_) => leave());
+  }
 
-  final SearchCancelToken token;
-  final bool _ownsToken;
-  final _finished = Completer<void>();
-  SearchEndedError? _ended;
+  final SearchCancelToken? _cancel;
+  final _finished = Completer<void>(), _left = Completer<void>();
+  _EngineSearch? _search;
+  Object? _ended;
 
-  /// Completes when nothing of the search runs and its session is closed.
+  /// Groups and lists the hits held by now.
+  Future<void> Function()? _show;
+  var _showing = Future<void>.value();
+
+  /// Completes when nothing of it runs (the last listener of a search: nor of
+  /// the search).
   Future<void> get finished => _finished.future;
 
-  /// Ends the search with [why] at its next step (at once inside the engine;
-  /// a caller's own token is never cancelled here).
-  void end(String why) {
+  _EngineSearch join(_EngineSearch search) {
+    search.listeners.add(this);
+    return _search = search;
+  }
+
+  /// Leaves its search, which ends at once inside the engine when no listener
+  /// is left. Completes when its own reads ended.
+  Future<void> leave() {
+    final search = _search;
+    _search = null;
+    if (search != null && search.listeners.remove(this) && search.listeners.isEmpty && !search.done.isCompleted) {
+      search.token.cancel();
+    }
+    if (!_left.isCompleted && (_ended != null || (_cancel?.isCancelled ?? false))) _left.complete();
+    return _showing;
+  }
+
+  /// Ends it with [why].
+  void end(String why) => _fail(SearchEndedError(why));
+
+  void _fail(Object error) {
     if (_finished.isCompleted) return;
-    _ended ??= SearchEndedError(why);
-    if (_ownsToken) token.cancel();
+    _ended ??= error;
+    leave();
   }
 
   void check() {
     if (_ended case final e?) throw e;
-    if (token.isCancelled) throw SearchCancelledException('search cancelled');
+    if (_cancel?.isCancelled ?? false) throw SearchCancelledException('search cancelled');
   }
+
+  /// [future], or the end of this listener if that comes first.
+  Future<T> wait<T>(Future<T> future) async {
+    await Future.any<void>([future, _left.future]);
+    check();
+    return future;
+  }
+
+  /// Shows the hits held by now, one call after the other; an error ends this
+  /// listener only.
+  Future<void> show() => _showing = _showing.then((_) async {
+        if (_left.isCompleted) return;
+        try {
+          await _show?.call();
+        } catch (e) {
+          _fail(e);
+        }
+      });
 }
 
 /// The matcher of [s], saved for [_highlight] when the search ends.

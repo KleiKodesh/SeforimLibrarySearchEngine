@@ -428,6 +428,10 @@ final class SeforimLibrary {
 
   final _recent = _RecentSearches();
   final _runs = <_SearchRun>{};
+
+  /// The searches running in the engine, by their request and how their
+  /// session locates rows: the same one asked for again joins it.
+  final _running = <(String, int, SnippetMatchMode), _EngineSearch>{};
   var _closed = false;
 
   /// The most searches held for a repeated one, and the most bytes they hold
@@ -447,7 +451,7 @@ final class SeforimLibrary {
   int get heldBytes => _recent.bytes;
 
   /// How many times [search] ran a search in the engine: rows, a repeated
-  /// search and another grouping of it run none.
+  /// search and another grouping of it run none, also while it runs.
   int get engineSearches => _engineSearches;
   var _engineSearches = 0;
 
@@ -460,15 +464,18 @@ final class SeforimLibrary {
   /// The bare results stay in memory ([maxHeldSearches], [maxHeldBytes]): the
   /// same request again, also with another [grouping], [maxRows], [matchMode],
   /// [SearchOptions.contextWords] or [SearchOptions.hitReference], gives its
-  /// list without a search, until the index (or the user index) changes.
+  /// list without a search, until the index (or the user index) changes. While
+  /// it still runs, the same request with another [grouping], [maxRows] or
+  /// [SearchOptions.hitReference] joins it, from the hits found so far.
   ///
   /// [grouping]: rows are groups ([SearchHit.groupSize]), in the order of
   /// their first hit; while the search runs, a group's size is the one so far.
   /// [maxRows] > 0: the most rows a list shows (the totals stay the whole
   /// search's; [SearchOptions.maxHits] makes the search itself smaller).
-  /// Cancelling the subscription stops the search (complete when nothing of it
-  /// runs); [cancel] ends the stream with [SearchCancelledException]. The
-  /// lists of a search stopped before its end give no more rows.
+  /// Cancelling its last subscription stops the search (complete when nothing
+  /// of it runs); [cancel], cancelled on this isolate, ends this stream with
+  /// [SearchCancelledException]. The lists of a search stopped before its end
+  /// give no more rows.
   Stream<ResultList> search(SearchOptions options,
       {Grouping? grouping,
       int maxRows = 0,
@@ -492,14 +499,45 @@ final class SeforimLibrary {
       await _userClosing!.future;
     }
     _runs.add(run);
+    _EngineSearch? search;
     try {
       if (_closed) throw SearchEndedError('the library is closed');
       run.check();
       final show = (contextWords: options.contextWords, matchMode: matchMode, reference: options.hitReference);
-      final request = _requestKey(options);
-      final kept = await _heldFor(request, options.sources, run);
-      final held = kept?.held ?? _Held();
-      final groups = grouping == null ? null : held.groups[grouping] ?? _Groups(grouping);
+      var request = _requestKey(options);
+      _Held? kept;
+      // the index is asked only when there is a held search
+      if (_recent.stampOf(request) != null) {
+        final stamp = await _orderStamp(options.sources);
+        run.check();
+        kept = _recent.take(request, stamp);
+      }
+      while (kept == null && search == null) {
+        // as the request is now (the host may have changed the options since);
+        // no await between the look for a running search and the join or start
+        request = _requestKey(options);
+        final key = (request, show.contextWords, matchMode);
+        final running = _running[key];
+        if (running == null || running.token.isCancelled) {
+          search = _running[key] = run.join(_EngineSearch());
+          unawaited(_collect(search, options, matchMode, request));
+          break;
+        }
+        search = run.join(running);
+        final stamp = await _orderStamp(options.sources);
+        run.check();
+        if (await run.wait(running.stamp.future) != stamp) {
+          // the index changed since it started (or it failed before)
+          search = null;
+          if (identical(_running[key], running)) _running.remove(key);
+          await run.leave();
+          // when it left last: nothing of the old search runs behind this one
+          if (running.listeners.isEmpty) await running.ended;
+          run.check();
+        }
+      }
+      final held = kept ?? search!.held;
+      var groups = grouping == null ? null : held.groups[grouping] ?? _Groups(grouping);
       ResultList list(bool complete) {
         final rows = groups?.length ?? held.lines.length;
         return ResultList._(held, groups, show, maxRows > 0 && rows > maxRows ? maxRows : rows, complete);
@@ -520,35 +558,36 @@ final class SeforimLibrary {
         await Future<void>.delayed(Duration.zero);
       }
 
-      if (kept == null) {
-        await _collect(run, options, matchMode, held, groups, arrived);
-      } else if (groups != null && !held.groups.containsKey(grouping)) {
-        await _group(run, held, groups, arrived);
-        groups.seal();
-        held.groups[groups.grouping] = groups;
-        _recent.put(request, kept.stamp, held);
+      run._show = () => groups == null ? arrived() : _group(run, held, groups, arrived);
+      if (search != null) {
+        // what is held already (a joined search), at once
+        await run.show();
+        await run.wait(search.done.future);
       }
+      if (groups != null && !held.groups.containsKey(grouping)) {
+        await run.show();
+        run.check();
+        // another listener may have finished the same grouping meanwhile
+        if (!held.groups.containsKey(grouping)) {
+          held.groups[grouping!] = groups..seal();
+          _recent.grown(request, held);
+        }
+      }
+      if (groups != null) groups = held.groups[grouping];
       run.check();
       out.add(list(true));
     } catch (e, st) {
       // dropped when the listener cancelled; ending a search cancels the engine
       out.addError(run._ended ?? e, st);
     } finally {
+      await run.leave();
+      // the last to leave waits until nothing of the search runs
+      if (search != null && search.listeners.isEmpty) await search.ended;
       _runs.remove(run);
       run._finished.complete();
       // not awaited: it completes only when the listener took the last list
       unawaited(out.close());
     }
-  }
-
-  /// The held search of [request], when the index is the one it searched. The
-  /// index is asked only when there is one.
-  Future<({String stamp, _Held held})?> _heldFor(String request, SearchSources sources, _SearchRun run) async {
-    if (_recent.stampOf(request) == null) return null;
-    final stamp = await _orderStamp(sources, run.token);
-    run.check();
-    final held = _recent.take(request, stamp);
-    return held == null ? null : (stamp: stamp, held: held);
   }
 
   /// What a search finds, as text: the request without what only changes how
@@ -557,10 +596,9 @@ final class SeforimLibrary {
 
   /// The order stamp ([SearchInfo.orderStamp]) a search of [sources] would
   /// have now, from a request that reads no words and no lines.
-  Future<String> _orderStamp(SearchSources sources, SearchCancelToken token) async {
+  Future<String> _orderStamp(SearchSources sources) async {
     final s = await worker.searchStreaming(
-        SearchOptions(terms: const [], sources: sources, positionRanges: const []),
-        cancel: token);
+        SearchOptions(terms: const [], sources: sources, positionRanges: const []));
     try {
       return (await s.info()).orderStamp;
     } finally {
@@ -568,66 +606,67 @@ final class SeforimLibrary {
     }
   }
 
-  /// Runs the search into [held] (and [groups]), to its end, and keeps it for
-  /// a repeated one.
-  Future<void> _collect(_SearchRun run, SearchOptions options, SnippetMatchMode matchMode, _Held held,
-      _Groups? groups, Future<void> Function() arrived) async {
-    // as the request is sent (the host may have changed the options since)
-    final request = _requestKey(options);
+  /// Runs [search] into its [_EngineSearch.held], to its end, showing each
+  /// read to its listeners, and keeps it for a repeated one.
+  Future<void> _collect(
+      _EngineSearch search, SearchOptions options, SnippetMatchMode matchMode, String request) async {
+    final held = search.held;
     _engineSearches++;
-    final s = await worker.searchStreaming(options, cancel: run.token);
     try {
-      if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
-      held.session = s;
-      final decided = options.lineRegex != null || await s.countNeedsText;
-      final most = decided ? _maxTextsRead : _maxPull;
-      var at = 0, chunk = _firstChunk;
-      while (true) {
-        // the rows on the screen first: the worker serves one call at a time
-        if (_rowsRead case final reading?) await reading.future;
-        run.check();
-        final clock = _timing && decided ? (Stopwatch()..start()) : null;
-        if (!s.isComplete && at + chunk > s.hitCount) await s.pull(at + chunk);
-        run.check();
-        if (at >= s.hitCount) break;
-        final hits = await s.hits(at, chunk < _maxHitsRead ? chunk : _maxHitsRead);
-        if (hits.isEmpty) break;
-        final passing = decided ? await _passing(s, hits, at) : hits;
-        run.check();
-        passing.forEach(held.add);
-        if (clock != null) {
-          stderr.writeln('  [library] read ${hits.length} at $at (hits in ${s.hitCount}${s.isComplete ? ', complete' : ''}): '
-              '${passing.length} passed; ${(clock.elapsedMicroseconds / 1000).toStringAsFixed(1)} ms');
+      final s = await worker.searchStreaming(options, cancel: search.token);
+      try {
+        // sent before the first read, so it does not wait behind one
+        unawaited(s.info().then((i) => search.stamped(i.orderStamp), onError: (_) => search.stamped(null)));
+        if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
+        held.session = s;
+        final decided = options.lineRegex != null || await s.countNeedsText;
+        final most = decided ? _maxTextsRead : _maxPull;
+        var at = 0, chunk = _firstChunk;
+        while (true) {
+          // the rows on the screen first: the worker serves one call at a time
+          if (_rowsRead case final reading?) await reading.future;
+          search.check();
+          final clock = _timing && decided ? (Stopwatch()..start()) : null;
+          if (!s.isComplete && at + chunk > s.hitCount) await s.pull(at + chunk);
+          search.check();
+          if (at >= s.hitCount) break;
+          final hits = await s.hits(at, chunk < _maxHitsRead ? chunk : _maxHitsRead);
+          if (hits.isEmpty) break;
+          final passing = decided ? await _passing(s, hits, at) : hits;
+          search.check();
+          passing.forEach(held.add);
+          if (clock != null) {
+            stderr.writeln('  [library] read ${hits.length} at $at (hits in ${s.hitCount}${s.isComplete ? ', complete' : ''}): '
+                '${passing.length} passed; ${(clock.elapsedMicroseconds / 1000).toStringAsFixed(1)} ms');
+          }
+          at += hits.length;
+          held.hitCount = decided ? held.lines.length : s.hitCount;
+          await Future.wait([for (final l in search.listeners) l.show()]);
+          // few candidates pass a text's check, and each text read is slow: the
+          // reads grow slowly there
+          if (chunk < most) chunk = chunk * (decided ? 2 : 8) < most ? chunk * (decided ? 2 : 8) : most;
         }
-        at += hits.length;
-        held.hitCount = decided ? held.lines.length : s.hitCount;
-        if (groups != null) {
-          await _group(run, held, groups, arrived);
-        } else {
-          await arrived();
-        }
-        // few candidates pass a text's check, and each text read is slow: the
-        // reads grow slowly there
-        if (chunk < most) chunk = chunk * (decided ? 2 : 8) < most ? chunk * (decided ? 2 : 8) : most;
+        search.check();
+        held.setCounts(await s.counts());
+        final info = await s.info();
+        held.truncated = info.truncated;
+        held.terms = {for (final g in await s.groupTerms()) ...g, ...await s.takeNewTerms()}.toList();
+        final matcher = await _savedMatcher(s);
+        search.check();
+        held.lines.seal();
+        held.next.seal();
+        held.matcher = matcher;
+        _recent.put(request, info.orderStamp, held);
+      } finally {
+        held.session = null;
+        await s.close();
       }
-      run.check();
-      held.setCounts(await s.counts());
-      final info = await s.info();
-      held.truncated = info.truncated;
-      held.terms = {for (final g in await s.groupTerms()) ...g, ...await s.takeNewTerms()}.toList();
-      final matcher = await _savedMatcher(s);
-      run.check();
-      held.lines.seal();
-      held.next.seal();
-      if (groups != null) {
-        groups.seal();
-        held.groups[groups.grouping] = groups;
-      }
-      held.matcher = matcher;
-      _recent.put(request, info.orderStamp, held);
+      search.done.complete();
+    } catch (e, st) {
+      search.stamped(null);
+      search.done.completeError(e, st);
     } finally {
-      held.session = null;
-      await s.close();
+      _running.removeWhere((_, s) => identical(s, search));
     }
   }
 

@@ -249,7 +249,12 @@ await lib.close();
   `hitReference`; another grouping reads only the hits' sections or texts, once. An entry
   belongs to the index's order stamp (user index included), so after any index change the
   search runs again. `releaseMemory()` and `close()` drop them all.
-- Cancelling the subscription stops the search; `close()` and `closeUserIndex()` end a
+- The same request while it still runs (another `grouping`, `maxRows` or `hitReference`) joins
+  the running search: its first list has the hits found so far, at once. To change the grouping
+  mid-run, listen to the new stream first and cancel the old one after. (Another `matchMode` or
+  `contextWords` starts its own search while the first runs.)
+- Cancelling a subscription (or its `cancel` token, on this isolate) ends that listener alone; the
+  search stops when its last listener leaves. `close()` and `closeUserIndex()` end a
   running one with `SearchEndedError`. A list of a search stopped before its end gives no more
   rows (`rows` throws `SearchEndedError`): keep the subscription until `complete`.
 
@@ -277,18 +282,19 @@ StreamSubscription<ResultList>? _search;
 ResultList? _list;
 
 void run(SearchOptions options, Grouping? grouping) {
-  _search?.cancel();                                  // a new search stops the running one
+  final old = _search;
   _list = null;                                       // a stopped search's list gives no more rows
   _search = lib.search(options, grouping: grouping).listen(
       (list) => setState(() => _list = list),         // itemCount: _list!.length, total: _list!.hitCount
       onError: showError);
+  old?.cancel();                                      // after: the same request joins the running search
 }
 
 // the list view builds rows from .. from + count: only these are read
 Future<List<SearchHit>> visible(int from, int count) => lib.rows(_list!, from, count);
 ```
 
-Changing the grouping is `run(options, other)`: once the search completed, nothing is searched again.
+Changing the grouping is `run(options, other)`: nothing is searched again, also while the search runs.
 
 ### Semantic and combined search (on the worker)
 

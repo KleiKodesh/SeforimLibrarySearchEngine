@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -50,6 +51,7 @@ final class SearchCancelToken implements Finalizable {
   /// Asks the search holding this token to stop.
   void cancel() {
     _cancelled = true;
+    if (!_whenCancelled.isCompleted) _whenCancelled.complete();
     SeforimNative.instance.cancelTokenCancel(handle);
   }
 
@@ -58,6 +60,11 @@ final class SearchCancelToken implements Finalizable {
   /// Whether [cancel] was called on this object (a [cancelAt] from another
   /// isolate is not seen here): a host loop between engine calls checks it.
   bool get isCancelled => _cancelled;
+
+  /// Completes when [cancel] is called on this object (a [cancelAt] from
+  /// another isolate is not seen here).
+  Future<void> get whenCancelled => _whenCancelled.future;
+  final _whenCancelled = Completer<void>();
 
   /// Cancels the token at [address] (from [SearchCancelToken.address]).
   static void cancelAt(int address) => SeforimNative.instance.cancelTokenCancel(Pointer.fromAddress(address));

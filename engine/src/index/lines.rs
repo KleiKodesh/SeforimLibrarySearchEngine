@@ -395,6 +395,8 @@ pub struct LineIndex {
     /// the next doc: kept until its deletes change, dropped by
     /// [`Self::release_memory`].
     pub(crate) boundary_docs: std::sync::Arc<crate::search::_cross_line::BoundaryDocs>,
+    /// Docs the same-section searches read so far (for the tests).
+    pub(crate) section_docs_read: std::sync::atomic::AtomicU64,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
@@ -619,6 +621,7 @@ impl LineIndex {
             book_docs: Default::default(),
             long_word_docs: Default::default(),
             boundary_docs: Default::default(),
+            section_docs_read: Default::default(),
             _page_warmer: page_warmer,
             read_only,
             no_merge: false,
@@ -1125,6 +1128,13 @@ impl LineIndex {
     #[doc(hidden)]
     pub fn book_map_reads(&self) -> u64 {
         self.book_docs.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Tests only: docs the same-section searches read so far (the words'
+    /// postings, and the lines a position range cuts off a section).
+    #[doc(hidden)]
+    pub fn same_section_docs_read(&self) -> u64 {
+        self.section_docs_read.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The text field.

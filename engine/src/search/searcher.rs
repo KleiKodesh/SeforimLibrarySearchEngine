@@ -1079,6 +1079,11 @@ impl HitScope {
         self.ranges.is_some() || self.skip.is_some()
     }
 
+    /// The position ranges, sorted by start, apart (none: no such limit).
+    pub(crate) fn position_ranges(&self) -> &[(u64, u64)] {
+        self.ranges.as_deref().unwrap_or_default()
+    }
+
     /// True when a line of `book_id` at `position` is in scope.
     pub(crate) fn admits(&self, book_id: u64, position: u64) -> bool {
         if self.books.as_ref().is_some_and(|b| !b.contains(&book_id)) {
@@ -1112,6 +1117,19 @@ fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> V
         }
     }
     out
+}
+
+/// Inclusive doc ranges sorted, those that overlap or touch joined.
+pub(crate) fn merge_ranges(mut ranges: Vec<(DocId, DocId)>) -> Vec<(DocId, DocId)> {
+    ranges.sort_unstable();
+    let mut merged: Vec<(DocId, DocId)> = Vec::with_capacity(ranges.len());
+    for (a, b) in ranges {
+        match merged.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    merged
 }
 
 /// Which of the engine's equivalent internal paths a search on one index
@@ -1500,15 +1518,7 @@ impl LineIndex {
             }
             out = intersect_ranges(out, by_position);
         }
-        out.sort_unstable();
-        let mut merged: Vec<(DocId, DocId)> = Vec::with_capacity(out.len());
-        for (a, b) in out {
-            match merged.last_mut() {
-                Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
-                _ => merged.push((a, b)),
-            }
-        }
-        Ok(merged)
+        Ok(merge_ranges(out))
     }
 
     /// A generation order's groups (`generations`: `(book_id, generation_order)`, a later pair
@@ -2619,43 +2629,48 @@ impl LineIndex {
         // (the plain AND skips the slots that cannot search).
         let mut main_slot_ids: Option<Vec<usize>> = None;
 
-        let main_query: Option<Box<dyn Query>> = if section {
-            // Same-section scope: each word's walk gives its lines (and
-            // fills its sink); sections holding all (or `min`) of the words
-            // survive; the hits are their lines holding a word.
+        // The docs a section scope (the query's or the negative's) reads, per segment.
+        let section_ranges = if section || request.exclude.as_ref().is_some_and(|e| e.same_section) {
             same_section::require(self)?;
-            let mut weights = Vec::new();
+            self.section_ranges(&searcher, HitScope::of(request).as_deref())?
+        } else {
+            Vec::new()
+        };
+        let section_walk = |keep_docs: bool| same_section::SectionWalk {
+            searcher: &searcher,
+            field: self.fields.section_id,
+            ranges: &section_ranges,
+            keep_docs,
+            reads: &self.section_docs_read,
+            cancel: cancel.as_ref(),
+        };
+
+        let main_query: Option<Box<dyn Query>> = if section {
+            // Same-section scope: the hits are the lines holding a word in the
+            // sections that hold all (or `min`) of the words.
+            let mut queries: Vec<Box<dyn Query>> = Vec::new();
             let mut searched = Vec::new();
             for (gi, group) in request.groups.iter().enumerate() {
                 let sink = MatchedTermsSink::new();
                 if let Some(q) = self.group_query(group, &sink, &searcher, walk)? {
                     // a vocalized search: a word counts only on a marked line
-                    let q = if request.vocalized { self.marked_lines_only(q)? } else { q };
-                    weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
+                    queries.push(if request.vocalized { self.marked_lines_only(q)? } else { q });
                     sinks.push(sink);
                     searched.push(gi);
                 }
             }
             main_slot_ids = Some(searched);
-            if weights.is_empty() {
+            let min = partial_min.map_or(queries.len(), |m| m.min(queries.len()));
+            if queries.is_empty() {
                 None
+            } else if min == 1 {
+                // the sections decide nothing: every line holding a word
+                Some(Box::new(BooleanQuery::new(queries.into_iter().map(|q| (Occur::Should, q)).collect())))
             } else {
-                let n = weights.len();
-                let min = partial_min.map_or(n, |m| m.min(n));
-                // pass 1: each word's lines and sections, (word, segment) in
-                // parallel; with one word or "at least 1" the sections decide
-                // nothing (the union is the answer): not read then
-                let scope = if min > 1 { self.fields.section_id } else { None };
-                let per_word = same_section::collect(&weights, &searcher, scope, true, cancel.as_ref())?;
-                let union = same_section::union_docs(&per_word, searcher.segment_readers().len());
-                let union: Box<dyn Query> = Box::new(DocSetQuery::new(&searcher, union));
-                if min > 1 {
-                    // pass 2: the words' lines, gated to the surviving sections
-                    let allowed = same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
-                    Some(Box::new(same_section::SectionFilteredQuery::new(union, self.fields.section_id, Arc::new(allowed))) as Box<dyn Query>)
-                } else {
-                    Some(union)
-                }
+                let scoring = tantivy::query::EnableScoring::disabled_from_searcher(&searcher);
+                let weights = queries.iter().map(|q| q.weight(scoring)).collect::<tantivy::Result<Vec<_>>>()?;
+                let docs = section_walk(true).find(&weights, min)?.docs();
+                Some(Box::new(DocSetQuery::new(&searcher, docs)))
             }
         } else if let Some(prox) = &proximity {
             if self.options.positions && request.groups.len() > 1 {
@@ -2865,7 +2880,6 @@ impl LineIndex {
             // Otzaria's SameSection negative scope: every line of a section
             // holding every negative word (or a phrase alternative's words)
             // is dropped.
-            same_section::require(self)?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
             // NE-009: a phrase counts only where its words are adjacent, in order
             if ex.same_section_adjacent && !self.options.positions {
@@ -2901,10 +2915,7 @@ impl LineIndex {
                     }
                     weights.push(weight);
                 }
-                // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
-                let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
-                let n = per_word.len();
-                Ok(same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
+                Ok(section_walk(false).find(&weights, weights.len())?.sections())
             };
             let own: Vec<&[GroupSpec]> = ex.section_phrases.iter().filter(|p| p.len() > 1).map(|p| p.as_slice()).collect();
             let mut blocked = sections_all(&ex.groups, if ex.same_section_adjacent { &own } else { &[] })?;

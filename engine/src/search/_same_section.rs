@@ -15,30 +15,41 @@
 //! key, as Otzaria indexes a note inside its line. A line fed without a key
 //! is its own scope.
 //!
-//! Two passes, as Otzaria:
-//! 1. Per word, the set of sections its lines fall in (Otzaria's
-//!    `SectionIdsCollector`), each (word, segment) pair drained on its own
-//!    task of the engine's search pool; the sets are intersected (all words) or counted (Otzaria's
-//!    word match: at least N of the words per section).
-//! 2. The union of the words' lines wrapped in [`SectionFilteredQuery`]
-//!    (Otzaria's), which admits a line only when its section survived: the
-//!    filter runs inside the normal search pass. The words' lines come from
-//!    pass 1 (kept as doc lists), so each walk runs once.
+//! One walk per word, the rarest word first ([`SectionWalk::find`]):
+//! 1. Sections holding all the words (or at least N, Otzaria's word match):
+//!    only the first `words - N + 1` words can open a section, every later one
+//!    is checked against the sections still possible, and with none left the
+//!    remaining words are not read. A word's lines in a possible section are
+//!    kept on the way, so no walk runs twice.
+//! 2. The kept lines of the sections found, per segment, are the hits' doc
+//!    lists ([`DocSetQuery`]); the rest of the search composes with them.
 //!
-//! The negative query's section scope uses the same per-word sets: a section
+//! Only the docs of the search's scope are read ([`LineIndex::section_ranges`]):
+//! a section's lines are those in the filter's books, or in the position ranges
+//! plus the lines a range's edge cuts off the section, in any segment. Lines of
+//! one section elsewhere (a footnote's, in a book of its own) count when that
+//! book is in the filter too (an index of lines with their notes as parts has none).
+//! They are why a later word is read over the whole scope, not only beside the
+//! possible sections: only the lines' own keys say which section they are of.
+//!
+//! The negative query's section scope walks the same way, for the sections
+//! alone (a word is read until every possible section has it): a section
 //! holding every negative word is dropped whole (the collectors skip its
 //! lines).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use tantivy::columnar::Column;
-use tantivy::query::{ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, Scorer, Weight};
-use tantivy::{DocId, DocSet, Score, Searcher, SegmentReader, TERMINATED};
+use tantivy::fastfield::AliveBitSet;
+use tantivy::query::{ConstScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::{DocId, DocSet, Score, Searcher, SegmentReader, COLLECT_BLOCK_BUFFER_LEN, TERMINATED};
 
 use crate::index::lines::LineIndex;
-use crate::search::searcher::CancelToken;
+use crate::search::searcher::pool::search_pool;
+use crate::search::searcher::{merge_ranges, CancelToken, HitScope};
 use crate::{Error, Result};
 
 /// A section: the line id of its opening line.
@@ -58,7 +69,7 @@ impl SectionColumns {
     }
 
     pub(crate) fn key(&self, doc: DocId) -> SectionKey {
-        self.section.first(doc).unwrap_or(u64::MAX)
+        self.section.first(doc).unwrap_or(SectionKey::MAX)
     }
 }
 
@@ -76,313 +87,410 @@ pub(crate) fn require(index: &LineIndex) -> Result<()> {
 /// index's own section ids, not outside input).
 pub(crate) type SectionSet = rustc_hash::FxHashSet<SectionKey>;
 
-/// One word's pass-1 result: its alive docs per segment ordinal (ascending;
-/// empty unless asked for) and the sections they fall in.
-pub(crate) struct WordSections {
-    pub(crate) docs: Vec<Vec<DocId>>,
-    pub(crate) sections: SectionSet,
-}
+/// A segment's docs to read: inclusive ranges, sorted, apart.
+pub(crate) type DocRanges = Vec<(DocId, DocId)>;
 
-/// Pass 1 (Otzaria's `SectionIdsCollector`) for each of `weights`: every
-/// (word, segment) pair drained on its own task of the engine's search pool. Building a scorer
-/// runs the word's walk (and fills its sink). `keep_docs`: also keep the
-/// docs (the positive scope serves them in pass 2). `scope` None: no
-/// section is read (every word's set is one placeholder key).
-pub(crate) fn collect(
-    weights: &[Box<dyn Weight>],
-    searcher: &Searcher,
-    scope: Option<tantivy::schema::Field>,
-    keep_docs: bool,
-    cancel: Option<&CancelToken>,
-) -> Result<Vec<WordSections>> {
-    let segments = searcher.segment_readers();
-    // (word, segment, doc range): a big segment in several ranges, so two
-    // words over one segment still fill the pool's threads
-    let threads = crate::search::searcher::pool::search_pool().current_num_threads().max(1);
-    let ranges = |s: usize| -> usize {
-        let max_doc = segments[s].max_doc() as usize;
-        if max_doc < RANGE_MIN_DOCS {
-            1
-        } else {
-            (threads * 2).div_ceil(weights.len().max(1)).clamp(1, max_doc / (RANGE_MIN_DOCS / 2))
+impl LineIndex {
+    /// The docs a same-section search of `scope` reads, per segment of
+    /// `searcher`: the scope's own ([`LineIndex::scope_doc_ranges`]) and, where a
+    /// position range cuts a section, the section's lines running on from the
+    /// range's edge in any segment (the hits stay the scope's: the collector
+    /// checks each).
+    pub(crate) fn section_ranges(&self, searcher: &Searcher, scope: Option<&HitScope>) -> Result<Vec<DocRanges>> {
+        let segments = searcher.segment_readers();
+        let whole = |s: &SegmentReader| if s.max_doc() == 0 { Vec::new() } else { vec![(0, s.max_doc() - 1)] };
+        let Some(scope) = scope else { return Ok(segments.iter().map(whole).collect()) };
+        let mut ranges = segments.iter().map(|s| self.scope_doc_ranges(searcher, s, scope)).collect::<Result<Vec<DocRanges>>>()?;
+        if scope.position_ranges().is_empty() {
+            return Ok(ranges);
         }
-    };
-    let tasks: Vec<(usize, usize, usize, usize)> = (0..weights.len())
-        .flat_map(|w| (0..segments.len()).flat_map(move |s| (0..ranges(s)).map(move |r| (w, s, r, ranges(s)))))
-        .collect();
-    let tasks_len = tasks.len();
-    let pool = crate::search::searcher::pool::search_pool();
-    // each word's first scorer (first segment, first range) built here, one
-    // word after another, before the fan-out: a walk's capped term set
-    // (computed by the weight's first scorer) is then computed once per word
-    let mut first: Vec<std::sync::Mutex<Option<Box<dyn tantivy::query::Scorer>>>> = Vec::with_capacity(weights.len());
-    for weight in weights {
-        first.push(std::sync::Mutex::new(match segments.first() {
-            Some(segment) if tasks_len > 1 => Some(pool.install(|| weight.scorer(segment, 1.0))?),
-            _ => None,
-        }));
-    }
-    let run = || -> Result<Vec<(usize, usize, usize, Vec<DocId>, SectionSet)>> {
-        tasks
-            .into_par_iter()
-            .map(|(w, s, r, n)| -> Result<(usize, usize, usize, Vec<DocId>, SectionSet)> {
-                check(cancel)?;
-                let segment = &segments[s];
-                let max_doc = segment.max_doc() as u64;
-                let (lo, hi) = ((max_doc * r as u64 / n as u64) as DocId, (max_doc * (r as u64 + 1) / n as u64) as DocId);
-                // no scope field asked for: the sections decide nothing (none read)
-                let columns = match scope {
-                    Some(_) => Some(SectionColumns::open(segment, scope)?),
-                    None => None,
-                };
-                let built = if s == 0 && r == 0 { first[w].lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
-                let mut scorer = match built {
-                    Some(scorer) => scorer,
-                    None => weights[w].scorer(segment, 1.0)?,
-                };
-                if scorer.doc() < lo {
-                    scorer.seek(lo);
+        let columns =
+            segments.iter().map(|s| SectionColumns::open(s, self.fields.section_id)).collect::<Result<Vec<_>>>()?;
+        for &(first, last) in scope.position_ranges() {
+            // per segment, the range's docs `from..to`, and the sections at its two edges
+            let (mut left, mut right, mut at) = (Vec::new(), Vec::new(), Vec::with_capacity(segments.len()));
+            for (segment, column) in segments.iter().zip(&columns) {
+                let from = if first == 0 { 0 } else { self.first_doc_after(segment, first - 1)? };
+                let to = self.first_doc_after(segment, last)?.max(from);
+                let alive = |d: &DocId| !segment.is_deleted(*d);
+                left.extend((from..to).find(alive).map(|d| column.key(d)));
+                right.extend((from..to).rev().find(alive).map(|d| column.key(d)));
+                at.push((from, to));
+            }
+            let mut read = 0u64;
+            for (s, (segment, column)) in segments.iter().zip(&columns).enumerate() {
+                let (from, to) = at[s];
+                // (a deleted line ends no section)
+                let goes_on = |d: DocId, keys: &[SectionKey]| segment.is_deleted(d) || keys.contains(&column.key(d));
+                let (mut lo, mut hi) = (from, to);
+                while lo > 0 && goes_on(lo - 1, &left) {
+                    lo -= 1;
                 }
-                let mut docs = Vec::new();
-                let mut sections = SectionSet::default();
-                // consecutive lines mostly share a section: one set insert per run
-                let mut last: Option<SectionKey> = None;
-                crate::search::searcher::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
-                    if doc >= hi {
-                        return std::ops::ControlFlow::Break(());
-                    }
-                    if alive {
-                        let key = columns.as_ref().map_or(SectionKey::MAX, |c| c.key(doc));
-                        if last != Some(key) {
-                            sections.insert(key);
-                            last = Some(key);
-                        }
-                        if keep_docs {
-                            docs.push(doc);
-                        }
-                    }
-                    std::ops::ControlFlow::Continue(())
-                })?;
-                Ok((w, s, r, docs, sections))
-            })
-            .collect::<Result<Vec<_>>>()
-    };
-    // the engine's search pool, as the other parallel search steps
-    let mut parts = if tasks_len > 1 { pool.install(run)? } else { run()? };
-    // each segment's docs in range order
-    parts.sort_unstable_by_key(|p| (p.0, p.1, p.2));
-    let mut out: Vec<WordSections> = (0..weights.len())
-        .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: SectionSet::default() })
-        .collect();
-    let mut sets: Vec<Vec<SectionSet>> = (0..weights.len()).map(|_| Vec::new()).collect();
-    for (w, s, _, docs, sections) in parts {
-        if out[w].docs[s].is_empty() {
-            out[w].docs[s] = docs;
-        } else {
-            out[w].docs[s].extend(docs);
+                while hi < segment.max_doc() && goes_on(hi, &right) {
+                    hi += 1;
+                }
+                if lo < from {
+                    ranges[s].push((lo, from - 1));
+                }
+                if hi > to {
+                    ranges[s].push((to, hi - 1));
+                }
+                read += u64::from(from - lo) + u64::from(hi - to);
+            }
+            self.section_docs_read.fetch_add(read, Ordering::Relaxed);
         }
-        sets[w].push(sections);
+        Ok(ranges.into_iter().map(merge_ranges).collect())
     }
-    // each word's sets joined into its largest, sized once for all of them
-    // (growing it set by set rehashed it again and again)
-    for (word, mut parts) in out.iter_mut().zip(sets) {
-        let Some(big) = (0..parts.len()).max_by_key(|&i| parts[i].len()) else { continue };
-        let mut all = parts.swap_remove(big);
-        all.reserve(parts.iter().map(|p| p.len()).sum());
-        for part in parts {
-            all.extend(part);
-        }
-        word.sections = all;
-    }
-    Ok(out)
 }
 
-/// A segment below this many docs is drained in one task per word.
+/// What a walk over words' sections reads.
+pub(crate) struct SectionWalk<'a> {
+    pub(crate) searcher: &'a Searcher,
+    /// The index's scope-key field.
+    pub(crate) field: Option<tantivy::schema::Field>,
+    /// The docs to read, per segment ([`LineIndex::section_ranges`]).
+    pub(crate) ranges: &'a [DocRanges],
+    /// Keep the words' lines too (the positive query's hits); else the
+    /// sections alone.
+    pub(crate) keep_docs: bool,
+    /// Counts the docs read (for the tests).
+    pub(crate) reads: &'a AtomicU64,
+    pub(crate) cancel: Option<&'a CancelToken>,
+}
+
+/// Consecutive kept docs of one section: from `start` in [`Part::docs`] to the
+/// next run's.
+struct Run {
+    /// The section's key, then its number in [`Found::counts`] once it has one.
+    section: u64,
+    start: u32,
+}
+
+/// One word's docs in a part of one segment, ascending.
+struct Part {
+    segment: usize,
+    docs: Vec<DocId>,
+    runs: Vec<Run>,
+}
+
+/// The sections met, each with how many of the words it holds, and the words' lines.
+pub(crate) struct Found {
+    min: u32,
+    ids: rustc_hash::FxHashMap<SectionKey, u32>,
+    counts: Vec<u32>,
+    /// Per word read (`keep_docs`), its parts in (segment, doc) order.
+    words: Vec<Vec<Part>>,
+    segments: usize,
+}
+
+/// A part of a segment holds at least half this many docs of the ranges read.
 const RANGE_MIN_DOCS: usize = 256 * 1024;
+
+impl SectionWalk<'_> {
+    /// The sections holding at least `min` of the words (`weights`), the word
+    /// with the fewest lines read first. Each word is one walk, in parts of the
+    /// segments in parallel on the search pool. Every word's scorer is built on
+    /// every segment, also where nothing is read: that fills its sink.
+    pub(crate) fn find(&self, weights: &[Box<dyn Weight>], min: usize) -> Result<Found> {
+        let segments = self.searcher.segment_readers();
+        let words = weights.len();
+        let min = min.min(words).max(1);
+        let mut found = Found {
+            min: min as u32,
+            ids: Default::default(),
+            counts: Vec::new(),
+            words: Vec::new(),
+            segments: segments.len(),
+        };
+        if words == 0 || segments.is_empty() {
+            return Ok(found);
+        }
+        let pool = search_pool();
+        // each word's first scorer, one word after another, before the fan-out: a
+        // walk's capped term set (computed by the weight's first scorer) is then
+        // computed once per word
+        let mut scorers: Vec<Vec<Box<dyn Scorer>>> = Vec::with_capacity(words);
+        for weight in weights {
+            check(self.cancel)?;
+            scorers.push(vec![pool.install(|| weight.scorer(&segments[0], 1.0))?]);
+        }
+        if segments.len() > 1 {
+            let others: Vec<(usize, usize)> = (0..words).flat_map(|w| (1..segments.len()).map(move |s| (w, s))).collect();
+            let built: Vec<Box<dyn Scorer>> = pool.install(|| {
+                others.into_par_iter().map(|(w, s)| weights[w].scorer(&segments[s], 1.0)).collect::<tantivy::Result<_>>()
+            })?;
+            let mut built = built.into_iter();
+            scorers.iter_mut().for_each(|word| word.extend(built.by_ref().take(segments.len() - 1)));
+        }
+        let mut order: Vec<usize> = (0..words).collect();
+        order.sort_by_key(|&w| scorers[w].iter().map(|s| u64::from(s.size_hint())).sum::<u64>());
+
+        // the last word (its place in `order` + 1) counted in each section
+        let mut last: Vec<usize> = Vec::new();
+        for (i, &w) in order.iter().enumerate() {
+            let own = std::mem::take(&mut scorers[w]);
+            let parts = if i <= words - min {
+                // a section none of the words before is in can still hold `min`
+                let mut parts = self.read(weights[w].as_ref(), own, &Some, &|| false)?;
+                let Found { ids, counts, .. } = &mut found;
+                for run in parts.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+                    let id = *ids.entry(run.section).or_insert_with(|| {
+                        counts.push(0);
+                        last.push(0);
+                        counts.len() as u32 - 1
+                    });
+                    if last[id as usize] != i + 1 {
+                        last[id as usize] = i + 1;
+                        counts[id as usize] += 1;
+                    }
+                    run.section = u64::from(id);
+                }
+                parts
+            } else {
+                let left = (words - i) as u32;
+                let (ids, counts, min) = (&found.ids, &found.counts, found.min);
+                let possible = |id: usize| counts[id] + left >= min;
+                let open = (0..counts.len()).filter(|&id| possible(id)).count();
+                if open == 0 {
+                    break;
+                }
+                let holds: Vec<AtomicBool> = counts.iter().map(|_| AtomicBool::new(false)).collect();
+                let missing = AtomicUsize::new(open);
+                let place = |key: SectionKey| {
+                    let id = *ids.get(&key)?;
+                    if !possible(id as usize) {
+                        return None;
+                    }
+                    let held = &holds[id as usize];
+                    if !held.load(Ordering::Relaxed) && !held.swap(true, Ordering::Relaxed) {
+                        missing.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    Some(u64::from(id))
+                };
+                let done = || !self.keep_docs && missing.load(Ordering::Relaxed) == 0;
+                let parts = self.read(weights[w].as_ref(), own, &place, &done)?;
+                for (count, held) in found.counts.iter_mut().zip(holds) {
+                    *count += u32::from(held.into_inner());
+                }
+                parts
+            };
+            if self.keep_docs {
+                found.words.push(parts);
+            }
+        }
+        Ok(found)
+    }
+
+    /// One word's docs in the ranges whose section `place` takes (it gives the
+    /// run's `section`), until `done`. `scorers`: one per segment.
+    fn read(
+        &self,
+        weight: &dyn Weight,
+        scorers: Vec<Box<dyn Scorer>>,
+        place: &(dyn Fn(SectionKey) -> Option<u64> + Sync),
+        done: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Part>> {
+        let segments = self.searcher.segment_readers();
+        let pool = search_pool();
+        let threads = pool.current_num_threads().max(1);
+        // the first part of a segment takes the scorer already built
+        let mut tasks: Vec<(usize, DocRanges, Option<Box<dyn Scorer>>)> = Vec::new();
+        for (s, scorer) in scorers.into_iter().enumerate() {
+            let mut scorer = Some(scorer);
+            tasks.extend(parts_of(&self.ranges[s], threads * 2).into_iter().map(|ranges| (s, ranges, scorer.take())));
+        }
+        let one = |(s, ranges, scorer): (usize, DocRanges, Option<Box<dyn Scorer>>)| -> Result<Part> {
+            check(self.cancel)?;
+            let segment = &segments[s];
+            let column = SectionColumns::open(segment, self.field)?;
+            let mut scorer = match scorer {
+                Some(scorer) => scorer,
+                None => weight.scorer(segment, 1.0)?,
+            };
+            let mut part = Part { segment: s, docs: Vec::new(), runs: Vec::new() };
+            // consecutive lines mostly share a section: one lookup per run
+            let mut last: Option<(SectionKey, bool)> = None;
+            let read = read_batches(scorer.as_mut(), &ranges, segment.alive_bitset(), self.cancel, |docs| {
+                let mut keys = [None; COLLECT_BLOCK_BUFFER_LEN];
+                let keys = &mut keys[..docs.len()];
+                column.section.first_vals(docs, keys);
+                for (&doc, key) in docs.iter().zip(keys.iter()) {
+                    let key = key.unwrap_or(SectionKey::MAX);
+                    let kept = match last {
+                        Some((k, kept)) if k == key => kept,
+                        _ => {
+                            let section = place(key);
+                            if let Some(section) = section {
+                                part.runs.push(Run { section, start: part.docs.len() as u32 });
+                            }
+                            last = Some((key, section.is_some()));
+                            section.is_some()
+                        }
+                    };
+                    if kept && self.keep_docs {
+                        part.docs.push(doc);
+                    }
+                }
+                if done() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+            })?;
+            self.reads.fetch_add(read, Ordering::Relaxed);
+            Ok(part)
+        };
+        if tasks.len() > 1 {
+            pool.install(|| tasks.into_par_iter().map(one).collect())
+        } else {
+            tasks.into_iter().map(one).collect()
+        }
+    }
+}
+
+impl Found {
+    /// The keys of the sections holding enough of the words.
+    pub(crate) fn sections(self) -> SectionSet {
+        let Found { min, ids, counts, .. } = self;
+        ids.into_iter().filter(|&(_, id)| counts[id as usize] >= min).map(|(key, _)| key).collect()
+    }
+
+    /// The words' lines in those sections, per segment ordinal, ascending and distinct.
+    pub(crate) fn docs(self) -> Vec<Vec<DocId>> {
+        let Found { min, counts, words, segments, .. } = self;
+        let mut out: Vec<Vec<DocId>> = vec![Vec::new(); segments];
+        for parts in words {
+            let kept: Vec<(usize, Vec<DocId>)> =
+                search_pool().install(|| parts.into_par_iter().map(|p| (p.segment, p.surviving(&counts, min))).collect());
+            let mut word: Vec<Vec<DocId>> = vec![Vec::new(); segments];
+            for (s, docs) in kept {
+                if word[s].is_empty() {
+                    word[s] = docs;
+                } else {
+                    word[s].extend(docs);
+                }
+            }
+            for (all, docs) in out.iter_mut().zip(word) {
+                *all = merge_docs(std::mem::take(all), docs);
+            }
+        }
+        out
+    }
+}
+
+impl Part {
+    fn surviving(&self, counts: &[u32], min: u32) -> Vec<DocId> {
+        let mut out = Vec::new();
+        for (i, run) in self.runs.iter().enumerate() {
+            if counts[run.section as usize] >= min {
+                let end = self.runs.get(i + 1).map_or(self.docs.len(), |next| next.start as usize);
+                out.extend_from_slice(&self.docs[run.start as usize..end]);
+            }
+        }
+        out
+    }
+}
+
+/// Two ascending doc lists as one, each doc once.
+fn merge_docs(a: Vec<DocId>, b: Vec<DocId>) -> Vec<DocId> {
+    if a.is_empty() || b.is_empty() {
+        return if a.is_empty() { b } else { a };
+    }
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let (x, y) = (a[i], b[j]);
+        out.push(x.min(y));
+        i += usize::from(x <= y);
+        j += usize::from(y <= x);
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
+}
+
+/// `ranges` in at most `max` parts of about as many docs each, in order; few
+/// docs are one part, none is none.
+fn parts_of(ranges: &DocRanges, max: usize) -> Vec<DocRanges> {
+    let docs: usize = ranges.iter().map(|&(lo, hi)| (hi - lo) as usize + 1).sum();
+    if docs == 0 {
+        return Vec::new();
+    }
+    let parts = if docs < RANGE_MIN_DOCS { 1 } else { max.clamp(1, docs / (RANGE_MIN_DOCS / 2)) };
+    let size = docs.div_ceil(parts);
+    let mut out = vec![DocRanges::new()];
+    let mut room = size;
+    for &(mut lo, hi) in ranges {
+        loop {
+            if room == 0 {
+                out.push(DocRanges::new());
+                room = size;
+            }
+            let end = hi.min(lo.saturating_add((room - 1) as DocId));
+            if let Some(part) = out.last_mut() {
+                part.push((lo, end));
+            }
+            room -= (end - lo) as usize + 1;
+            if end == hi {
+                break;
+            }
+            lo = end + 1;
+        }
+    }
+    out
+}
+
+/// The alive docs of `scorer` inside `ranges`, a batch at a time until `each`
+/// breaks; between two ranges it seeks. Returns the docs read (up to a batch
+/// more than the ranges hold).
+fn read_batches(
+    scorer: &mut dyn DocSet,
+    ranges: &DocRanges,
+    alive: Option<&AliveBitSet>,
+    cancel: Option<&CancelToken>,
+    mut each: impl FnMut(&[DocId]) -> ControlFlow<()>,
+) -> Result<u64> {
+    let mut buffer = [0; COLLECT_BLOCK_BUFFER_LEN];
+    let (mut at, mut read, mut batches) = (0, 0u64, 0u32);
+    loop {
+        let doc = scorer.doc();
+        while at < ranges.len() && ranges[at].1 < doc {
+            at += 1;
+        }
+        if doc == TERMINATED || at == ranges.len() {
+            return Ok(read);
+        }
+        if doc < ranges[at].0 {
+            scorer.seek(ranges[at].0);
+            continue;
+        }
+        let filled = scorer.fill_buffer(&mut buffer);
+        read += filled as u64;
+        let mut kept = 0;
+        for i in 0..filled {
+            let doc = buffer[i];
+            while at < ranges.len() && ranges[at].1 < doc {
+                at += 1;
+            }
+            if at == ranges.len() {
+                break;
+            }
+            if doc >= ranges[at].0 && alive.is_none_or(|a| a.is_alive(doc)) {
+                buffer[kept] = doc;
+                kept += 1;
+            }
+        }
+        if kept > 0 && each(&buffer[..kept]).is_break() {
+            return Ok(read);
+        }
+        batches = batches.wrapping_add(1);
+        if batches % 64 == 0 {
+            check(cancel)?;
+        }
+    }
+}
 
 fn check(cancel: Option<&CancelToken>) -> Result<()> {
     if cancel.is_some_and(|t| t.is_cancelled()) {
         return Err(Error::Cancelled);
     }
     Ok(())
-}
-
-/// The sections holding at least `min` of the words (all of them when
-/// `min` is their count): an intersection, or a count per section.
-pub(crate) fn surviving(per_word: Vec<SectionSet>, min: usize) -> SectionSet {
-    let n = per_word.len();
-    if n == 0 {
-        return SectionSet::default();
-    }
-    if min >= n {
-        // the smallest set is the one walked
-        let mut per_word = per_word;
-        per_word.sort_unstable_by_key(|s| s.len());
-        let mut iter = per_word.into_iter();
-        let mut all = iter.next().unwrap_or_default();
-        for set in iter {
-            if all.is_empty() {
-                break;
-            }
-            all.retain(|k| set.contains(k));
-        }
-        return all;
-    }
-    let mut counts: rustc_hash::FxHashMap<SectionKey, usize> = Default::default();
-    for set in per_word {
-        for key in set {
-            *counts.entry(key).or_default() += 1;
-        }
-    }
-    counts.into_iter().filter(|&(_, c)| c >= min).map(|(k, _)| k).collect()
-}
-
-/// The union of the words' docs, per segment ordinal, ascending and distinct.
-pub(crate) fn union_docs(per_word: &[WordSections], segments: usize) -> Vec<Vec<DocId>> {
-    // each word's docs come ascending: merged in, no sort
-    let mut out: Vec<Vec<DocId>> = vec![Vec::new(); segments];
-    let mut merged = Vec::new();
-    for word in per_word {
-        for (segment, docs) in word.docs.iter().enumerate() {
-            let acc = &mut out[segment];
-            merged.clear();
-            merged.reserve(acc.len() + docs.len());
-            let (mut i, mut j) = (0, 0);
-            while i < acc.len() && j < docs.len() {
-                let (a, b) = (acc[i], docs[j]);
-                merged.push(a.min(b));
-                i += usize::from(a <= b);
-                j += usize::from(b <= a);
-            }
-            merged.extend_from_slice(&acc[i..]);
-            merged.extend_from_slice(&docs[j..]);
-            std::mem::swap(acc, &mut merged);
-        }
-    }
-    out
-}
-
-/// Wraps a query and admits only the docs whose section is in `allowed`
-/// (Otzaria's `SectionFilteredQuery`): the filter runs in the scorer, so
-/// counting, the book filter, the negative query and collection all see the
-/// filtered doc set.
-pub(crate) struct SectionFilteredQuery {
-    inner: Box<dyn Query>,
-    scope: Option<tantivy::schema::Field>,
-    allowed: Arc<SectionSet>,
-}
-
-// Sorted, as Otzaria's: a set's order is random.
-impl std::fmt::Debug for SectionFilteredQuery {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut allowed: Vec<&u64> = self.allowed.iter().collect();
-        allowed.sort_unstable();
-        f.debug_struct("SectionFilteredQuery").field("inner", &self.inner).field("allowed", &allowed).finish()
-    }
-}
-
-impl Clone for SectionFilteredQuery {
-    fn clone(&self) -> Self {
-        Self { inner: self.inner.box_clone(), scope: self.scope, allowed: self.allowed.clone() }
-    }
-}
-
-impl SectionFilteredQuery {
-    pub(crate) fn new(inner: Box<dyn Query>, scope: Option<tantivy::schema::Field>, allowed: Arc<SectionSet>) -> Self {
-        Self { inner, scope, allowed }
-    }
-}
-
-impl Query for SectionFilteredQuery {
-    fn weight(&self, enable_scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        Ok(Box::new(SectionFilteredWeight { inner: self.inner.weight(enable_scoring)?, scope: self.scope, allowed: self.allowed.clone() }))
-    }
-}
-
-struct SectionFilteredWeight {
-    inner: Box<dyn Weight>,
-    scope: Option<tantivy::schema::Field>,
-    allowed: Arc<SectionSet>,
-}
-
-fn to_tantivy(e: Error) -> tantivy::TantivyError {
-    match e {
-        Error::Tantivy(t) => t,
-        other => tantivy::TantivyError::InternalError(other.to_string()),
-    }
-}
-
-impl Weight for SectionFilteredWeight {
-    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
-        if self.allowed.is_empty() {
-            return Ok(Box::new(EmptyScorer));
-        }
-        let inner = self.inner.scorer(reader, boost)?;
-        let columns = SectionColumns::open(reader, self.scope).map_err(to_tantivy)?;
-        Ok(Box::new(SectionFilteredScorer::new(inner, columns, self.allowed.clone())))
-    }
-
-    fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
-        self.inner.explain(reader, doc)
-    }
-}
-
-struct SectionFilteredScorer {
-    inner: Box<dyn Scorer>,
-    columns: SectionColumns,
-    allowed: Arc<SectionSet>,
-}
-
-impl SectionFilteredScorer {
-    fn new(inner: Box<dyn Scorer>, columns: SectionColumns, allowed: Arc<SectionSet>) -> Self {
-        let mut scorer = Self { inner, columns, allowed };
-        // a fresh doc set already sits on its first matching doc
-        let mut doc = scorer.inner.doc();
-        while doc != TERMINATED && !scorer.admitted(doc) {
-            doc = scorer.inner.advance();
-        }
-        scorer
-    }
-
-    fn admitted(&self, doc: DocId) -> bool {
-        self.allowed.contains(&self.columns.key(doc))
-    }
-}
-
-impl DocSet for SectionFilteredScorer {
-    fn advance(&mut self) -> DocId {
-        loop {
-            let doc = self.inner.advance();
-            if doc == TERMINATED || self.admitted(doc) {
-                return doc;
-            }
-        }
-    }
-
-    fn seek(&mut self, target: DocId) -> DocId {
-        if self.inner.doc() >= target {
-            return self.inner.doc();
-        }
-        let mut doc = self.inner.seek(target);
-        while doc != TERMINATED && !self.admitted(doc) {
-            doc = self.inner.advance();
-        }
-        doc
-    }
-
-    fn doc(&self) -> DocId {
-        self.inner.doc()
-    }
-
-    fn size_hint(&self) -> u32 {
-        self.inner.size_hint()
-    }
-}
-
-impl Scorer for SectionFilteredScorer {
-    fn score(&mut self) -> Score {
-        self.inner.score()
-    }
 }
 
 /// A precomputed doc set as a query: the section scope's lines, per

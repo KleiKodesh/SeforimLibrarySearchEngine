@@ -1553,14 +1553,30 @@ way: every query, collector and statistic sees one index with more segments.
     document, plus a new scope wherever the line's host section, a PDF page,
     changes); Dart `putDocument` still applies `ScopeKeys` itself. The engine
     holds no heading rule at all.
-  - Two passes, as Otzaria: (1) per word, the set of sections its lines fall
-    in (Otzaria's `SectionIdsCollector`, every (word, segment) pair on its
-    own rayon task; the walk runs there and fills the sink), the sets
-    intersected (or counted per section for at-least-N / most); (2) the
-    union of the words' lines (kept from pass 1, so the walks run once)
-    wrapped in `SectionFilteredQuery` (Otzaria's), which admits a line only
-    in a surviving section, inside the normal search pass. One surviving
-    word is enough below 2 (Otzaria's flat OR, no filter). Distance, order and proximity do not
+  - One walk per word, the word with the fewest lines first
+    (`SectionWalk::find`; parts of the segments in parallel on the search
+    pool). With all words asked, only the first word's sections are possible;
+    with at least N of them, those of the first `words - N + 1`. Each later
+    word is checked against the sections still possible, and with none left the
+    rest are not read (their walks still fill the sinks). A word's lines in
+    possible sections are kept on the way; those of the sections found, merged
+    per segment (`DocSetQuery`), are the hits. At least 1 of the words: no
+    section is read, the search is the plain OR of the words, streamed as one.
+  - It reads only the docs of the search's books and position ranges
+    (`LineIndex::section_ranges`; between ranges the postings are sought),
+    plus, in every segment, the lines a position range's edge cuts off a
+    section: a section is judged whole, the hits stay in range. A section's
+    lines outside the book filter, or away from it outside the position
+    ranges, do not count (before: they did): a footnote in its own notes book
+    counts when the host gives that book too; an index of lines of parts has no
+    such lines. The cost follows the words' lines in the scope. A later common word
+    is read over the whole scope, not sought beside the possible sections: a
+    section's lines may lie away from it (footnotes) and only their own keys
+    say so; seeking needs a kept list of such lines, which does not exist.
+    Tests: `same_section_walk_equals_a_brute_force_reference`,
+    `same_section_reads_do_not_grow_outside_the_scope`,
+    `same_section_in_a_segment_read_in_parts`.
+    Distance, order and proximity do not
   apply; phrase alternatives still add their own lines; `cross_line` is
   ignored. Both index flavours; no text check (`count_needs_text` false).
   Relevance: the count score (1 per slot the line holds).
@@ -1569,7 +1585,8 @@ way: every query, collector and statistic sees one index with more segments.
     `--exclude-scope section`): a section holding every negative word
     (each anywhere in it; a negative phrase alternative: its words
     anywhere in it) is dropped whole, in the collector, through the same
-    section sets (pass 1 in parallel, as above). This replaces the Dart
+    walk for the sections alone (same scope; a word is read until every
+    possible section has it). This replaces the Dart
     demo's host-side multi-search exclusion.
   - Hosts no longer feed TOC entries (`line_toc`): the section definition
     is Otzaria's heading rule, so hit counts follow Otzaria's. Known

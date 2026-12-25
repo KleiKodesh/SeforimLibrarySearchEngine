@@ -28,6 +28,7 @@ mod search {
     mod _hybrid;
     mod options;
     mod _regex;
+    mod _same_section;
     mod searcher;
     mod _wildcard;
     mod term_expansion {

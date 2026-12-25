@@ -2098,6 +2098,10 @@ pub struct SearchRequest {
     /// holding a query word in such a section. Distance, order, gaps and
     /// proximity do not apply (as Otzaria); phrase alternatives still add
     /// their own lines; `cross_line` has no meaning here and is ignored.
+    /// With `books` a section's lines are those in the books given (give a
+    /// notes book with its book); with `position_ranges`, those in a range and
+    /// the ones a range's edge cuts off the section. The same for the negative
+    /// scope (`ExcludeSpec::same_section`).
     /// Needs an index with section ids.
     pub same_section: bool,
     /// Word-level descriptors (issue #21 follow-up): on an index with

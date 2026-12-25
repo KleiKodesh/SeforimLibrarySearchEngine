@@ -1602,7 +1602,7 @@ impl LineIndex {
             read: self.hits_read.clone(),
         };
         let mut session = SnippetSession::for_line_regex(
-            LineSearch { plan, term: pattern.trim().to_string(), parts: self.fields.text_parts },
+            LineSearch { plan, term: pattern.trim().into(), parts: self.fields.text_parts },
             request.context_words,
             self.options.keep_marks,
             cancel.clone(),

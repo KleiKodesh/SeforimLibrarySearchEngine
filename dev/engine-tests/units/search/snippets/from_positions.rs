@@ -741,7 +741,7 @@ fn window_terms_equal_located_marks() {
     let mut r = index.search(&serde_json::from_str::<SearchRequest>(&pair).unwrap()).unwrap();
     let got = r.session.try_window_terms(&[9000, 9001, 123_456_789]).unwrap();
     let terms = r.session.all_terms().to_vec();
-    let words = |t: &Option<Vec<(u32, u32)>>| t.as_ref().unwrap().iter().map(|&(_, i)| terms[i as usize].clone()).collect::<Vec<_>>();
+    let words = |t: &Option<Vec<(u32, u32)>>| t.as_ref().unwrap().iter().map(|&(_, i)| terms[i as usize].to_string()).collect::<Vec<_>>();
     // reversed: W1 then W0, as they stand
     assert_eq!(words(&got[0]), vec![W[1].to_string(), W[0].to_string()]);
     // the prefixed form is its own term, before W1

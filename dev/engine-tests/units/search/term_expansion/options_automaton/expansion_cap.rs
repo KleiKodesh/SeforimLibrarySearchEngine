@@ -35,7 +35,7 @@ fn kept(index: &LineIndex, o: &SearchOptions, disable_fm: bool) -> (Vec<String>,
     let r = index.search_options(o);
     index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, ..Default::default() });
     let r = r.unwrap();
-    let mut terms: Vec<String> = r.session.group_terms().iter().flatten().cloned().collect();
+    let mut terms: Vec<String> = r.session.group_terms().iter().flat_map(|g| g.iter()).map(|t| t.to_string()).collect();
     terms.sort();
     terms.dedup();
     (terms, r.truncated())

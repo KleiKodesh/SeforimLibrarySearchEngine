@@ -103,7 +103,7 @@ fn run(index: &LineIndex, lines: &[LineDoc], o: &SearchOptions, disable_fm: bool
         let text = &lines.iter().find(|l| l.line_id == h.line_id).unwrap().text;
         if let Some(s) = r.session.locate(text) {
             for m in s.marks.chunks_exact(3) {
-                terms.push(r.session.all_terms()[m[2] as usize].clone());
+                terms.push(r.session.all_terms()[m[2] as usize].to_string());
             }
         }
     }

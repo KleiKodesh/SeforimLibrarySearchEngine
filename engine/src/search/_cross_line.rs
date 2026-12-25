@@ -63,7 +63,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicU64, Arc};
 
-use crate::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
+use crate::{MatchedTerm, PreparedQueryGroups, Proximity, SlotTerms, SnippetWindowLocator};
 use tantivy::columnar::Column;
 use tantivy::query::Weight;
 use tantivy::schema::IndexRecordOption;
@@ -92,7 +92,7 @@ pub(crate) enum CrossRule {
 /// One way of matching: its slots' matched terms, the prepared map built
 /// from them (marks and ordinals) and its rule.
 pub(crate) struct CrossMatcher<'a> {
-    pub terms: &'a [Vec<String>],
+    pub terms: &'a [SlotTerms],
     pub prepared: &'a PreparedQueryGroups,
     pub rule: CrossRule,
     /// The session's matcher for this way of matching: on an index with
@@ -715,12 +715,12 @@ fn record_option(shape: Shape) -> IndexRecordOption {
 }
 
 /// Opens slot `terms`' union in a segment, shared.
-fn open_shared(inverted: &tantivy::InvertedIndexReader, field: tantivy::schema::Field, terms: &[String], option: IndexRecordOption) -> Result<Option<Shared>> {
+fn open_shared(inverted: &tantivy::InvertedIndexReader, field: tantivy::schema::Field, terms: &[MatchedTerm], option: IndexRecordOption) -> Result<Option<Shared>> {
     Ok(DocUnion::open(inverted, field, terms, option)?.map(|u| std::sync::Arc::new(std::sync::Mutex::new(u))))
 }
 
 impl Way {
-    fn open(pass: &Pass<'_, '_>, terms: &[Vec<String>], shape: Shape) -> Result<Way> {
+    fn open(pass: &Pass<'_, '_>, terms: &[SlotTerms], shape: Shape) -> Result<Way> {
         let k = shape.k;
         let option = record_option(shape);
         let segments = pass.searcher.segment_readers();
@@ -1009,7 +1009,7 @@ fn line_at(pass: &Pass<'_, '_>, position: u64, not: (u32, DocId)) -> Option<(u32
 /// next line found by position in any segment, the line checks, every slot
 /// read at the two lines from fresh unions (docs asked in ascending order
 /// per segment), then the way's rule.
-fn boundary_pairs(pass: &Pass<'_, '_>, boundary: &Boundary, terms: &[Vec<String>], shape: Shape) -> Result<Vec<Pair>> {
+fn boundary_pairs(pass: &Pass<'_, '_>, boundary: &Boundary, terms: &[SlotTerms], shape: Shape) -> Result<Vec<Pair>> {
     let lo = boundary.partition_point(|x| x.0 < pass.base);
     let hi = boundary.partition_point(|x| x.0 < pass.end);
     if lo >= hi {

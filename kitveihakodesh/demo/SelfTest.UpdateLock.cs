@@ -123,6 +123,13 @@ namespace SeforimSearch.Demo
                 }
                 catch (SeforimEngineException) { }
             }
+
+            // a failed reload names its kind
+            File.WriteAllText(Path.Combine(lib, "meta.json"), "not an index");
+            EngineErrorKind? kind = null;
+            try { reader.Reload(); }
+            catch (SeforimEngineException e) { kind = e.Kind; }
+            Check(kind == EngineErrorKind.Damaged, "a reload of a damaged index: Damaged, got " + kind);
         }
     }
 }

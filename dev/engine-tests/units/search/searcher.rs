@@ -627,7 +627,7 @@ fn divine_name_spellings_match_each_other() {
                 .filter_map(|h| {
                     let s = r.session.locate(&texts[h.line_id as usize - 1])?;
                     let terms = r.session.all_terms().to_vec();
-                    Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].clone()).collect()))
+                    Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].to_string()).collect()))
                 })
                 .collect()
         };
@@ -677,7 +677,7 @@ fn unmarked_alternatives_match_without_marks() {
                 .filter_map(|h| {
                     let s = r.session.locate(&texts[h.line_id as usize - 1])?;
                     let terms = r.session.all_terms().to_vec();
-                    Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].clone()).collect()))
+                    Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].to_string()).collect()))
                 })
                 .collect()
         };
@@ -878,7 +878,7 @@ fn phrase_alternatives_or_with_main_query() {
         let s = r.session.locate("אמר רבי משה בן מיימון כך").unwrap();
         assert_eq!(s.marks.len(), 12);
         let terms: Vec<String> =
-            s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].clone()).collect();
+            s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].to_string()).collect();
         assert_eq!(terms, vec!["רבי", "משה", "בן", "מיימון"]);
         assert!(r.session.locate("רבי יוסי בן משה מיימון").is_none());
         let many = r.session.locate_many(&["כתב רמב\"ם בהלכות", "רבי יוסי בן משה מיימון"]);
@@ -1074,12 +1074,37 @@ fn group_terms_follow_the_request_groups() {
     let r = index
         .search(&SearchRequest { groups: vec![wild("alpha*"), word("beta")], ..Default::default() })
         .unwrap();
-    let mut terms = r.session.group_terms().to_vec();
+    let mut terms: Vec<Vec<seforim_engine::MatchedTerm>> = r.session.group_terms().iter().map(|g| g.to_vec()).collect();
     terms[0].sort();
     assert_eq!(terms, vec![vec!["alpha".to_string(), "alphas".to_string()], vec!["beta".to_string()]]);
     let r = index.search(&SearchRequest { groups: vec![word("beta"), word("delta")], ..Default::default() }).unwrap();
     assert!(r.hits.is_empty());
-    assert_eq!(r.session.group_terms(), &[vec!["beta".to_string()], Vec::<String>::new()]);
+    assert_eq!(r.session.group_terms().iter().map(|g| g.to_vec()).collect::<Vec<_>>(), vec![vec!["beta".to_string()], Vec::<String>::new()]);
+}
+
+/// A matched term's text exists once (issue #55 item 72): the marks' term table hands out
+/// the bytes the walk collected, with positions and without. Catches a stage that copies it.
+#[test]
+fn a_matched_term_is_held_once() {
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&line(1, 0, 1, "alpha alphas beta")).unwrap();
+        w.commit(None).unwrap();
+        let groups = vec![
+            GroupSpec::Wildcard { pattern: "alpha*".into(), ignore_quotes: false },
+            GroupSpec::Word { word: "beta".into(), options: Default::default() },
+        ];
+        let mut r = index.search(&SearchRequest { groups, ..Default::default() }).unwrap();
+        r.session.locate("alphas beta").unwrap();
+        let collected: Vec<_> = r.session.group_terms().iter().flat_map(|g| g.iter()).map(|t| (t.as_ptr(), t.to_string())).collect();
+        assert_eq!(collected.len(), 3, "positions {positions}");
+        assert!(r.session.all_terms().len() >= 2, "positions {positions}");
+        for t in r.session.all_terms() {
+            assert!(collected.contains(&(t.as_ptr(), t.to_string())), "positions {positions}: {t} was copied");
+        }
+    }
 }
 
 /// Doc order = catalog order: lines fed out of order to several
@@ -1275,7 +1300,7 @@ fn fuzzy_quote_is_not_an_edit_when_ignored() {
             let mut r = index.search(&fuzzy(ignore, exact)).unwrap();
             assert_eq!(r.hits.len(), 1, "fm={fm} ignore={ignore} exact={exact}");
             let s = r.session.locate("ויציק יצי\"ק שמן").unwrap();
-            let terms: Vec<String> = s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].clone()).collect();
+            let terms: Vec<String> = s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].to_string()).collect();
             assert_eq!(terms, vec!["יצי\"ק"], "fm={fm} ignore={ignore} exact={exact}");
         }
     }
@@ -1365,7 +1390,7 @@ fn fm_sidecar_equals_the_walk() {
             for h in &r.hits {
                 if let Some(s) = r.session.locate(&lines[h.line_id as usize].text) {
                     for m in s.marks.chunks_exact(3) {
-                        terms.push(r.session.all_terms()[m[2] as usize].clone());
+                        terms.push(r.session.all_terms()[m[2] as usize].to_string());
                     }
                 }
             }

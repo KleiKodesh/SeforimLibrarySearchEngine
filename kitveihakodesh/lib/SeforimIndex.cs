@@ -233,7 +233,7 @@ namespace KitveiHakodesh.Search
             get
             {
                 long n = NativeMethods.se_index_num_lines(_handle);
-                if (n < 0) throw new SeforimEngineException(Interop.LastError());
+                if (n < 0) throw Interop.Fail(Interop.LastError());
                 return n;
             }
         }
@@ -244,8 +244,7 @@ namespace KitveiHakodesh.Search
         /// keep their snapshot.</summary>
         public void Reload()
         {
-            if (NativeMethods.se_index_reload(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+            Interop.Check(NativeMethods.se_index_reload(_handle));
         }
 
         /// <summary>True when the last commit on disk is not this index's snapshot (another process or
@@ -276,8 +275,7 @@ namespace KitveiHakodesh.Search
         /// when idle or under memory pressure.</summary>
         public void ReleaseMemory()
         {
-            if (NativeMethods.se_index_release_memory(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+            Interop.Check(NativeMethods.se_index_release_memory(_handle));
         }
 
         /// <summary>Starts the background full merge after an update (issue #29): its own thread
@@ -306,7 +304,7 @@ namespace KitveiHakodesh.Search
                 for (int i = 0; i < bookOrder.Length; i++) ids[i] = (ulong)bookOrder[i];
                 fixed (ulong* p = ids) r = NativeMethods.se_index_start_background_merge(_handle, p, (UIntPtr)bookOrder.Length, flags);
             }
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.Fail(Interop.LastError());
             return r;
         }
 
@@ -320,23 +318,21 @@ namespace KitveiHakodesh.Search
         private int BackgroundMergeState()
         {
             int s = NativeMethods.se_index_background_merge_state(_handle);
-            if (s < 0) throw new SeforimEngineException(Interop.LastError());
+            if (s < 0) throw Interop.Fail(Interop.LastError());
             return s;
         }
 
         /// <summary>Waits for the background merge (blocking); throws its error when it failed.</summary>
         public void WaitBackgroundMerge()
         {
-            if (NativeMethods.se_index_wait_background_merge(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+            Interop.Check(NativeMethods.se_index_wait_background_merge(_handle));
         }
 
         /// <summary>Stops the background merge at its next check; its record stays, so the next open or start
         /// restarts it.</summary>
         public void StopBackgroundMerge()
         {
-            if (NativeMethods.se_index_stop_background_merge(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+            Interop.Check(NativeMethods.se_index_stop_background_merge(_handle));
         }
 
         /// <summary>The stored scope key (same-section scope) of a line, in the index as

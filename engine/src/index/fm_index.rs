@@ -1110,8 +1110,13 @@ pub(crate) fn build_cancellable(
     }
     // Issue #20: the dictionary is streamed twice (alphabet pass, text pass) instead of
     // holding every term form at once, so the build's peak stays near a plain merge's.
+    let unread = std::cell::RefCell::new(None);
     let forms = || -> std::result::Result<_, fm_index::FmBuildError> {
-        let mut stream = dict.stream().map_err(|e| fm_index::FmBuildError(e.to_string()))?;
+        let mut stream = dict.stream().map_err(|e| {
+            let told = fm_index::FmBuildError(e.to_string());
+            unread.replace(Some(Error::Io(e)));
+            told
+        })?;
         Ok(std::iter::from_fn(move || {
             if !stream.advance() {
                 return None;
@@ -1124,7 +1129,7 @@ pub(crate) fn build_cancellable(
         }))
     };
     let bytes = fm_index::build_streamed(forms, cancel)
-        .map_err(|e| Error::Unsupported(format!("FM sidecar not built: {e}")))?;
+        .map_err(|e| unread.take().unwrap_or(Error::Unsupported(e.to_string())).within("FM sidecar not built"))?;
 
     // a temp file left by a build that never finished goes first
     remove_leftover_temps(dir);

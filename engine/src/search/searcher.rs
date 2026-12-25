@@ -28,6 +28,7 @@ use crate::index::fm_index::expansion;
 use crate::search::_same_section::{self as same_section, DocSetQuery, SectionColumns};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
+use crate::search::matched_term::{slot_terms, MatchedTerm, SlotTerms};
 use crate::search::options::{GroupSpec, SearchOptions, SearchRequest, WalkOptionsSpec};
 use crate::search::snippets::session::{HitText, HitWindows, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable, WordWindow};
 use crate::search::order::{self, ResultsOrder};
@@ -407,30 +408,7 @@ pub struct SearchResult {
     max_hits: Option<u64>,
     /// The stream ended with this error (None: it did not fail): every
     /// later pull returns it again and the result never reads as complete.
-    failed: Option<Failure>,
-}
-
-/// How a streamed search failed (see `SearchResult::failed`).
-#[derive(Debug, Clone)]
-enum Failure {
-    Cancelled,
-    Error(String),
-}
-
-impl Failure {
-    fn of(e: &Error) -> Failure {
-        match e {
-            Error::Cancelled => Failure::Cancelled,
-            e => Failure::Error(e.to_string()),
-        }
-    }
-
-    fn error(&self) -> Error {
-        match self {
-            Failure::Cancelled => Error::Cancelled,
-            Failure::Error(m) => Error::Unsupported(format!("the search failed: {m}")),
-        }
-    }
+    failed: Option<Error>,
 }
 
 /// How a search was served (see [`SearchResult::info`]).
@@ -624,8 +602,8 @@ impl SearchResult {
     /// [`LineIndex::search`] drains it before returning;
     /// [`LineIndex::search_streaming`] returns after the first batch.
     pub fn pull(&mut self, min_hits: usize, timeout: Option<std::time::Duration>) -> Result<bool> {
-        if let Some(f) = &self.failed {
-            return Err(f.error());
+        if let Some(e) = &self.failed {
+            return Err(e.clone());
         }
         let deadline = timeout.map(|t| std::time::Instant::now() + t);
         let mut took = false;
@@ -658,13 +636,13 @@ impl SearchResult {
                     // a cancelled producer may end without sending its error
                     // (cancelled by the search's token or the index's close_wait)
                     if stopped || CancelToken::check(self.session.cancel.as_ref()).is_err() {
-                        self.failed = Some(Failure::Cancelled);
+                        self.failed = Some(Error::Cancelled);
                         return Err(Error::Cancelled);
                     }
                 }
                 Err(Some(e)) => {
                     self.stream = None;
-                    self.failed = Some(Failure::of(&e));
+                    self.failed = Some(e.clone());
                     return Err(e);
                 }
                 Err(None) => return Ok(false),
@@ -2169,7 +2147,7 @@ impl LineIndex {
         request: &SearchRequest,
         searcher: &tantivy::Searcher,
         walk: Walk<'_>,
-    ) -> Result<std::collections::HashSet<String>> {
+    ) -> Result<std::collections::HashSet<MatchedTerm>> {
         fn split<'g>(g: &'g GroupSpec, under: bool, u: &mut Vec<&'g GroupSpec>, m: &mut Vec<&'g GroupSpec>) {
             match g {
                 GroupSpec::Any { alternatives } => alternatives.iter().for_each(|a| split(a, under, u, m)),
@@ -2183,7 +2161,7 @@ impl LineIndex {
         for g in request.groups.iter().chain(request.phrase_alternatives.iter().flatten()) {
             split(g, false, &mut u, &mut m);
         }
-        let terms_of = |members: &[&GroupSpec]| -> Result<std::collections::HashSet<String>> {
+        let terms_of = |members: &[&GroupSpec]| -> Result<std::collections::HashSet<MatchedTerm>> {
             let sink = MatchedTermsSink::new();
             for g in members {
                 if let Some(q) = self.group_query(g, &sink, searcher, walk)? {
@@ -2194,7 +2172,7 @@ impl LineIndex {
                     }
                 }
             }
-            Ok(sink.take_strings().into_iter().collect())
+            Ok(slot_terms(&sink).iter().cloned().collect())
         };
         let unmarked = terms_of(&u)?;
         if unmarked.is_empty() {
@@ -2703,7 +2681,7 @@ impl LineIndex {
             positions: None,
             force_positions: false,
             unmarked: Default::default(),
-            group_terms: vec![Vec::new(); request.groups.len()],
+            group_terms: vec![SlotTerms::from(Vec::new()); request.groups.len()],
             match_mode: crate::MatchMode::BestWindow,
             word_span: self.options.positions,
             word_windows: request.word_windows && self.options.positions,
@@ -3430,11 +3408,11 @@ impl LineIndex {
             return Ok(SearchResult::declined_with(session, with_fm_notice(notices)));
         }
         for (sinks, max_word_distance, require_ordered, proximity) in text_negatives {
-            let negative_terms: Vec<Vec<String>> = sinks.iter().map(|s| s.take_strings()).collect();
+            let negative_terms: Vec<SlotTerms> = sinks.iter().map(slot_terms).collect();
             // a word with no indexed form can never be present: no exclusion
             if negative_terms.iter().all(|g| !g.is_empty()) {
                 session.negative.push(NegativeFilter {
-                    prepared: PreparedQueryGroups::from_groups(&negative_terms),
+                    prepared: Arc::new(PreparedQueryGroups::from_shared(&negative_terms)),
                     max_word_distance,
                     require_ordered,
                     proximity,
@@ -3445,12 +3423,12 @@ impl LineIndex {
         }
 
         for (sinks, gaps) in required_text {
-            let terms: Vec<Vec<String>> = sinks.iter().map(|s| s.take_strings()).collect();
+            let terms: Vec<SlotTerms> = sinks.iter().map(slot_terms).collect();
             if terms.iter().any(|g| g.is_empty()) {
                 return Ok(SearchResult::new(Vec::new(), session).with_notices(with_fm_notice(notices)).with_truncated(truncated));
             }
             session.negative.push(NegativeFilter {
-                prepared: PreparedQueryGroups::from_groups(&terms),
+                prepared: Arc::new(PreparedQueryGroups::from_shared(&terms)),
                 max_word_distance: 0,
                 require_ordered: true,
                 proximity: Some(Proximity::Ordered { gaps }),
@@ -3465,10 +3443,10 @@ impl LineIndex {
         }
 
         // The main query's matcher, if it can match at all.
-        let mut group_terms: Vec<Vec<String>> = sinks.iter().map(|s| s.take_strings()).collect();
+        let mut group_terms: Vec<SlotTerms> = sinks.iter().map(slot_terms).collect();
         // every slot's terms, empty ones included (aligned with `main_slots`)
         let main_terms = (relevance || bm25_scoring).then(|| group_terms.clone());
-        session.group_terms = vec![Vec::new(); request.groups.len()];
+        session.group_terms = vec![SlotTerms::from(Vec::new()); request.groups.len()];
         for (k, terms) in group_terms.iter().enumerate() {
             let at = main_slot_ids.as_ref().map_or(k, |ids| ids[k]);
             if let Some(slot) = session.group_terms.get_mut(at) {
@@ -3503,7 +3481,7 @@ impl LineIndex {
         };
         if main_ok {
             session.matchers.push(Matcher {
-                prepared: PreparedQueryGroups::from_groups(&group_terms).with_typed(&typed),
+                prepared: Arc::new(PreparedQueryGroups::from_shared(&group_terms).with_typed(&typed)),
                 original_group_count: session.original_group_count,
                 require_ordered: session.require_ordered,
                 max_word_distance: session.max_word_distance,
@@ -3516,13 +3494,13 @@ impl LineIndex {
                 },
             });
         }
-        let mut phrase_plans: Vec<(&[GroupSpec], Vec<Vec<String>>)> = Vec::new();
+        let mut phrase_plans: Vec<(&[GroupSpec], Vec<SlotTerms>)> = Vec::new();
         // each phrase matcher's slot terms (cross-line pass)
-        let mut phrase_terms: Vec<Vec<Vec<String>>> = Vec::new();
+        let mut phrase_terms: Vec<Vec<SlotTerms>> = Vec::new();
         // each phrase matcher's gaps (cross-line pass)
         let mut phrase_gaps: Vec<Vec<u32>> = Vec::new();
         for (((alt_sinks, _), groups), own_gaps) in alternatives.iter().zip(&alternative_groups).zip(&alternative_gaps) {
-            let terms: Vec<Vec<String>> = alt_sinks.iter().map(|s| s.take_strings()).collect();
+            let terms: Vec<SlotTerms> = alt_sinks.iter().map(slot_terms).collect();
             if terms.iter().all(|g| !g.is_empty()) {
                 if relevance {
                     phrase_plans.push((groups, terms.clone()));
@@ -3530,8 +3508,10 @@ impl LineIndex {
                 let gaps = own_gaps.clone().unwrap_or_else(|| vec![0; terms.len().saturating_sub(1)]);
                 session.matchers.push(Matcher {
                     original_group_count: terms.len(),
-                    prepared: PreparedQueryGroups::from_groups(&terms)
-                        .with_typed(&groups.iter().map(GroupSpec::typed_words).collect::<Vec<_>>()),
+                    prepared: Arc::new(
+                        PreparedQueryGroups::from_shared(&terms)
+                            .with_typed(&groups.iter().map(GroupSpec::typed_words).collect::<Vec<_>>()),
+                    ),
                     require_ordered: true,
                     max_word_distance: 0,
                     min_groups: 0,
@@ -3568,8 +3548,8 @@ impl LineIndex {
                 searcher.clone(),
                 self.fields.text,
                 self.fields.line_id,
-                session.matchers.iter().map(|m| &m.prepared),
-                session.negative.iter().map(|n| &n.prepared),
+                session.matchers.iter().map(|m| &*m.prepared),
+                session.negative.iter().map(|n| &*n.prepared),
             ));
         }
         if session.matchers.is_empty() {
@@ -3853,7 +3833,7 @@ impl LineIndex {
                 phrases: phrase_plans,
                 required: required_scored
                     .iter()
-                    .map(|(groups, sinks)| (*groups, sinks.iter().map(|s| s.take_strings()).collect()))
+                    .map(|(groups, sinks)| (*groups, sinks.iter().map(slot_terms).collect()))
                     .collect(),
                 boosts: order::Boosts { otzaria: request.bm25_relevance, ..request.relevance_params.resolve() },
             };
@@ -4806,7 +4786,7 @@ pub(crate) struct CrossRun {
     pub ix: CrossIndex,
     pub searcher: tantivy::Searcher,
     /// Each way of matching: its slots' terms, its matcher, its rule.
-    pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
+    pub ways: Vec<(Vec<crate::SlotTerms>, Matcher, CrossRule)>,
     /// The books (within the request's scope) and doc ranges of the group read now
     /// ([`CrossRun::enter`]).
     pub books: Option<Arc<crate::search::searcher::HitScope>>,
@@ -4834,7 +4814,7 @@ impl CrossRun {
     /// Whether the pass opens few postings per chunk ([`PARTS_MAX_TERMS`]; a negative
     /// query's scorer, built again for every chunk, may open any number).
     fn reads_in_parts(&self) -> bool {
-        let terms: usize = self.ways.iter().flat_map(|(slots, _, _)| slots).map(Vec::len).sum();
+        let terms: usize = self.ways.iter().flat_map(|(slots, _, _)| slots).map(|s| s.len()).sum();
         self.negative.is_none() && terms <= PARTS_MAX_TERMS
     }
 

@@ -49,7 +49,7 @@ fn indexed_on(options: &SearchOptions, index_options: IndexOptions) -> TextMatch
         .zip(located)
         .filter_map(|(h, s)| s.map(|s| TextMatch { text: h.line_id as usize, marks: s.marks }))
         .collect();
-    TextMatches { matches, terms: r.session.all_terms().to_vec(), truncated: r.truncated(), declined: false }
+    TextMatches { matches, terms: r.session.all_terms().iter().map(|t| t.to_string()).collect(), truncated: r.truncated(), declined: false }
 }
 
 fn word(text: &str, o: WordOptions) -> WordSpec {

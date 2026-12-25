@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::search::snippets::query_groups::PreparedTermParts;
 use crate::search::snippets::session::{LineSearch, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable};
-use crate::{Error, MatchMode, PreparedQueryGroups, Proximity, Result, SnippetWindowLocator};
+use crate::{Error, MatchMode, MatchedTerm, PreparedQueryGroups, Proximity, Result, SnippetWindowLocator};
 
 /// The format's version. Bump it on any change to the bytes or to what they
 /// mean (the locator's rules, how the tokenizer writes a term).
@@ -26,13 +26,13 @@ struct Saved {
     matchers: Vec<SavedMatcher>,
     negatives: Vec<SavedNegative>,
     /// `SnippetSession::unmarked`, sorted.
-    unmarked: Vec<String>,
+    unmarked: Vec<MatchedTerm>,
     cross_line: bool,
     keep_marks: bool,
     text_parts: bool,
     word_span: bool,
     /// A line regex: the pattern as typed and `LineSearch::parts`.
-    line: Option<(String, bool)>,
+    line: Option<(MatchedTerm, bool)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -80,7 +80,7 @@ impl SnippetSession {
     /// search call returned (a streamed search too); the context words and the
     /// match mode are not in it, nor are ids of the term table.
     pub fn save_matcher(&self) -> Result<Vec<u8>> {
-        let mut unmarked: Vec<String> = self.unmarked.iter().cloned().collect();
+        let mut unmarked: Vec<MatchedTerm> = self.unmarked.iter().cloned().collect();
         unmarked.sort_unstable();
         let saved = Saved {
             matchers: self
@@ -159,7 +159,7 @@ impl Highlighter {
         }
         let saved: Saved = rmp_serde::from_slice(&bytes[HEADER..]).map_err(|e| unreadable(format!("damaged ({e})")))?;
         let prepared = |terms, group_count| {
-            PreparedQueryGroups::from_parts(terms, group_count).ok_or_else(|| unreadable("damaged (terms)"))
+            PreparedQueryGroups::from_parts(terms, group_count).map(std::sync::Arc::new).ok_or_else(|| unreadable("damaged (terms)"))
         };
         let matchers = saved
             .matchers
@@ -242,7 +242,7 @@ impl Highlighter {
     }
 
     /// Terms added to the term table since the previous call, in id order.
-    pub fn take_new_terms(&mut self) -> Vec<String> {
+    pub fn take_new_terms(&mut self) -> Vec<MatchedTerm> {
         self.session.take_new_terms()
     }
 }

@@ -199,7 +199,7 @@ namespace KitveiHakodesh.Search
             byte[] json = w.End().ToBytes();
             long r;
             fixed (byte* j = json) r = NativeMethods.se_writer_add_lines_values(_handle, j, (UIntPtr)json.Length);
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.Fail(Interop.LastError());
         }
     }
 }

@@ -140,7 +140,7 @@ pub(crate) struct Scheduler {
     /// [`scheduler_for`], released by [`Self::release_handle`]).
     handles: std::sync::atomic::AtomicUsize,
     /// The last finished run's error (None = ok or none ran).
-    last_error: Arc<Mutex<Option<String>>>,
+    last_error: Arc<Mutex<Option<Error>>>,
 }
 
 impl Scheduler {
@@ -173,7 +173,7 @@ impl Scheduler {
     /// The merge stays registered while it is waited for (issue #55 item
     /// 83): other threads still see it running, and [`Self::stop`] or a
     /// writer's open still stop it.
-    fn wait(&self) -> Option<String> {
+    fn wait(&self) -> Option<Error> {
         let done = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.done.clone());
         if let Some(done) = done {
             done.wait();
@@ -205,11 +205,11 @@ impl Scheduler {
                 match result {
                     Ok(()) => {
                         remove_pending(parts.dir());
-                        *last_error.lock().unwrap_or_else(|p| p.into_inner()) = warning;
+                        *last_error.lock().unwrap_or_else(|p| p.into_inner()) = warning.map(Error::Unsupported);
                     }
                     // cancelled: the record stays, the next open or request restarts it
                     Err(Error::Cancelled) => {}
-                    Err(e) => *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string()),
+                    Err(e) => *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e),
                 }
                 // the update lock goes before the merge counts as done
                 drop(lock);
@@ -282,7 +282,7 @@ impl LineIndex {
         let order = book_order.or_else(|| recorded.and_then(|p| p.book_order));
         if order.is_none() && self.index.searchable_segment_ids()?.len() <= 1 {
             if lost {
-                *self.bg.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(UNREADABLE_RECORD.into());
+                *self.bg.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(Error::Unsupported(UNREADABLE_RECORD.into()));
             }
             // nothing to merge; the sidecar repair covers a missing sidecar
             remove_pending(&self.dir);
@@ -342,11 +342,11 @@ impl LineIndex {
         read_pending(&self.dir).is_some()
     }
 
-    /// Waits for the background merge (if any) and returns its error.
+    /// Waits for the background merge (if any) and returns its error, of the merge's own kind.
     pub fn wait_background_merge(&self) -> Result<()> {
         match self.bg.wait() {
             None => Ok(()),
-            Some(e) => Err(Error::Unsupported(format!("background merge failed: {e}"))),
+            Some(e) => Err(e.within("background merge failed")),
         }
     }
 

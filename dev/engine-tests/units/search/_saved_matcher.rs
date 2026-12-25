@@ -112,13 +112,13 @@ fn search(index: &LineIndex, json: &str, simple: bool, context: usize) -> sefori
 /// Snippets with their term ids spelled out (ids are each table's own).
 type Named = Vec<Option<(Snippet, Vec<String>, Vec<String>)>>;
 
-fn named(snippets: Vec<Option<Snippet>>, terms: &[String]) -> Named {
+fn named(snippets: Vec<Option<Snippet>>, terms: &[seforim_engine::MatchedTerm]) -> Named {
     snippets
         .into_iter()
         .map(|s| {
             let mut s = s?;
-            let marks = s.marks.chunks_exact_mut(3).map(|m| terms[std::mem::take(&mut m[2]) as usize].clone()).collect();
-            let window = std::mem::take(&mut s.window_terms).into_iter().map(|t| terms[t as usize].clone()).collect();
+            let marks = s.marks.chunks_exact_mut(3).map(|m| terms[std::mem::take(&mut m[2]) as usize].to_string()).collect();
+            let window = std::mem::take(&mut s.window_terms).into_iter().map(|t| terms[t as usize].to_string()).collect();
             Some((s, marks, window))
         })
         .collect()

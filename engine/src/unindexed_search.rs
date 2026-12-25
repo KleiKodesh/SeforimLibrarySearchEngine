@@ -81,7 +81,7 @@ pub fn find_in_texts_request(request: &SearchRequest, texts: &[&str], cancel: Op
     }
     Ok(TextMatches {
         matches,
-        terms: result.session.all_terms().to_vec(),
+        terms: result.session.all_terms().iter().map(|t| t.to_string()).collect(),
         truncated: result.truncated(),
         declined: false,
     })

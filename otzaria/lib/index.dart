@@ -461,7 +461,7 @@ final class SeforimIndex implements Finalizable {
   }
 
   /// Starts a writer. With no arguments (the default): the AUTO mode
-  /// (issue #19), one thread per core in the OS background mode and a memory
+  /// (issue #19), one indexing thread at normal priority and a memory
   /// budget that follows the machine (large while idle; the minimum under
   /// memory pressure or while the user is active, the workers flushing their
   /// segments to free the buffer).

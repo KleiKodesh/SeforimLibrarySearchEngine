@@ -1212,11 +1212,13 @@ impl LineIndex {
     }
 
     /// Starts a writer in the auto mode (issue #19, see [`crate::throttle`]):
-    /// one thread per core in the OS background mode, and a memory budget
-    /// that follows the machine (large while idle, the minimum under memory
-    /// pressure or while the user is active; lowering it flushes the
-    /// workers' segments at their next batch). A running background merge
-    /// stops first, as in [`Self::writer_with`].
+    /// one indexing thread at normal priority (a full build fed in catalog
+    /// order; an index whose rules refuse the full build: one thread per core
+    /// in the OS background mode), and a memory budget that follows the machine
+    /// (large while idle, the minimum under memory pressure or while the user
+    /// is active; lowering it flushes the workers' segments at their next
+    /// batch). A running background merge stops first, as in
+    /// [`Self::writer_with`].
     pub fn writer_auto(&self) -> Result<LineWriter> {
         self.refuse_read_only()?;
         self.bg.stop();
@@ -2035,8 +2037,8 @@ impl LineWriter {
         Ok(())
     }
 
-    /// Merge as you go (full build only, see [`FullBuild`]): starts a
-    /// background merge (normal priority, not waited for) of every run of 4
+    /// Merge as you go (full build only, see [`FullBuild`]): starts, without
+    /// waiting for it and at normal priority, a merge of every run of 4
     /// adjacent committed segments, ordered by first position, that have the
     /// same size level (floor of log base 4 of the docs), disjoint position
     /// ranges and no merge of ours running. Adjacent and disjoint, so the
@@ -2185,7 +2187,7 @@ impl LineWriter {
     /// published only the sidecar rebuild remains (not cancellable; the
     /// automatic repair also covers it). `progress` is called from the merge
     /// thread. Runs at background priority when the writer does
-    /// ([`LineIndex::writer_with`] low_priority, [`LineIndex::writer_auto`]).
+    /// ([`LineIndex::writer_with`] low_priority), else at normal priority.
     /// Disk: the old and the new segment exist together until the publish
     /// (about twice the index size at the peak).
     pub fn resort_and_close(
@@ -2212,7 +2214,7 @@ impl LineWriter {
         self.commit(payload.as_deref())?;
         let flag = cancel.clone().unwrap_or_default();
         let book_order: std::sync::Arc<Vec<u64>> = std::sync::Arc::new(book_order.to_vec());
-        let plan_error: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+        let plan_error: std::sync::Arc<std::sync::Mutex<Option<crate::Error>>> = Default::default();
         let mut attempt = 0;
         let lines = loop {
             let ids = self.writer.index().searchable_segment_ids()?;
@@ -2224,8 +2226,9 @@ impl LineWriter {
             let failed = plan_error.clone();
             let plan: tantivy::indexer::ReorderPlanFn = Box::new(move |readers| {
                 crate::index::sort::plan(readers, &schema, fields, &order).map_err(|e| {
-                    *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
-                    tantivy::TantivyError::InvalidArgument(e.to_string())
+                    let told = tantivy::TantivyError::InvalidArgument(e.to_string());
+                    *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
+                    told
                 })
             });
             let mut control = tantivy::indexer::ReorderControl::new().with_cancel_flag(flag.flag());
@@ -2239,10 +2242,10 @@ impl LineWriter {
                     self.collect_garbage();
                     return Err(crate::Error::Cancelled);
                 }
-                // the host's order is not usable (the plan said why): no retry
-                Err(_) if plan_error.lock().unwrap_or_else(|p| p.into_inner()).is_some() => {
-                    let m = plan_error.lock().unwrap_or_else(|p| p.into_inner()).take();
-                    return Err(crate::Error::Unsupported(m.unwrap_or_default()));
+                // the plan failed (the host's order is not usable, or a read): no retry
+                Err(e) if plan_error.lock().unwrap_or_else(|p| p.into_inner()).is_some() => {
+                    let own = plan_error.lock().unwrap_or_else(|p| p.into_inner()).take();
+                    return Err(own.unwrap_or_else(|| e.into()));
                 }
                 // a background merge that was already running finished first
                 // (its segments are gone; told by the segment list, not the
@@ -2284,8 +2287,9 @@ impl LineWriter {
         Ok(lines)
     }
 
-    /// [`Self::merge_all_cancellable`] at background priority (issue #29; this
-    /// writer must be low priority).
+    /// [`Self::merge_all_cancellable`] whose merge runs in the OS background mode (issue
+    /// #29) when this writer is a low-priority one ([`LineIndex::writer_with`]), else at
+    /// normal priority.
     pub(crate) fn merge_all_in_background(self, cancel: &crate::CancelToken) -> Result<()> {
         self.merge_into_one(Some(cancel), None, true)
     }
@@ -2313,9 +2317,11 @@ impl LineWriter {
     /// During a build tantivy's default merge policy keeps merging segments in
     /// the background, so a segment list read earlier can be stale by the
     /// time we merge ("segments that were merged could not be found"; a full
-    /// build failed this way). So: no new background merges from here on, read
-    /// the CURRENT committed segment ids from the index meta, and if a merge
-    /// that was already running still beats us, re-read and retry.
+    /// build failed this way). So: no new background merges from here on, a full
+    /// build's own merges land first, the CURRENT committed segment ids are read
+    /// from the index meta, and if a merge that was already running still beats
+    /// us, they are read again ([`merge_to_one`], which also retries an I/O error
+    /// that may pass).
     ///
     /// Pending adds and deletes are committed first (as Otzaria's optimize and
     /// FtsLib do), keeping the last committed payload, so nothing queued is

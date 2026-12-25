@@ -2322,7 +2322,7 @@ pub(crate) struct PositionSource {
     text: Field,
     line_id: Field,
     /// Every matched term of the session, by term id.
-    pub terms: Arc<[String]>,
+    pub terms: crate::SlotTerms,
     /// Per matcher: term id -> ordinal in its prepared groups (or NONE).
     pub matcher_maps: Arc<[Vec<u32>]>,
     /// Per negative filter, the same.
@@ -2350,13 +2350,13 @@ impl PositionSource {
         let matchers: Vec<&PreparedQueryGroups> = matchers.collect();
         let negatives: Vec<&PreparedQueryGroups> = negatives.collect();
         let mut ids: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
-        let mut terms: Vec<String> = Vec::new();
+        let mut terms: Vec<crate::MatchedTerm> = Vec::new();
         for p in matchers.iter().chain(&negatives) {
             for o in 0..p.term_count() {
                 let t = p.term_at(o);
                 if !ids.contains_key(t) {
                     ids.insert(t, terms.len() as u32);
-                    terms.push(t.to_string());
+                    terms.push(p.term_shared(o).clone());
                 }
             }
         }
@@ -2578,20 +2578,22 @@ pub mod query_groups {
 
 use rustc_hash::FxHashMap;
 
+use crate::MatchedTerm;
+
 /// One query term: its ordinal (0..term_count, first-seen order over the
 /// groups) and the indices of every group that contains it.
-#[derive(Debug, Clone)]
-pub struct PreparedTerm {
+#[derive(Debug, Clone, Copy)]
+pub struct PreparedTerm<'a> {
     /// Position in the first-seen term list; what a mark's term ordinal means.
     pub ordinal: usize,
     /// Every group (AND slot) this term satisfies.
-    pub groups: Vec<usize>,
+    pub groups: &'a [usize],
 }
 
 /// One term of a [`PreparedQueryGroups`] as plain data (see `PreparedQueryGroups::parts`).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct PreparedTermParts {
-    pub(crate) term: String,
+    pub(crate) term: MatchedTerm,
     pub(crate) groups: Vec<usize>,
     pub(crate) typed: Option<usize>,
 }
@@ -2603,7 +2605,8 @@ pub struct PreparedQueryGroups {
     /// located line, so hashing speed matters; the map is built from query
     /// terms only (no untrusted-key DoS concern). Lookup results are the same
     /// as with any hasher.
-    term_to_groups: FxHashMap<String, PreparedTerm>,
+    /// Each term's ordinal; the text is shared with `terms`.
+    ordinals: FxHashMap<MatchedTerm, u32>,
     /// Bit `min(len, 63)` set for every term's byte length: a token whose
     /// length has no bit cannot be a term, so most tokens skip the hash.
     len_mask: u64,
@@ -2614,10 +2617,10 @@ pub struct PreparedQueryGroups {
     second_byte: [u64; 4],
     last_byte: [u64; 4],
     has_empty: bool,
-    /// Each term's groups by ordinal (a copy of `term_to_groups`' values),
-    /// so a caller holding an ordinal reads them without hashing.
+    /// Each term's groups by ordinal: a caller holding an ordinal reads them
+    /// without hashing.
     groups_by_ordinal: Vec<Vec<usize>>,
-    terms: Vec<String>,
+    terms: Vec<MatchedTerm>,
     group_count: usize,
     /// Per term ordinal, the first group it was typed in (see
     /// [`with_typed`](Self::with_typed)); empty: no term is a typed word.
@@ -2633,11 +2636,27 @@ impl PreparedQueryGroups {
         G: AsRef<[T]>,
         T: AsRef<str>,
     {
-        let mut building: Vec<(String, Vec<usize>)> = Vec::new();
+        Self::build(query_groups, |term: &T| MatchedTerm::from(term.as_ref()))
+    }
+
+    /// [`from_groups`](Self::from_groups) on a search's matched terms, their
+    /// texts shared, not copied.
+    pub(crate) fn from_shared(slots: &[crate::SlotTerms]) -> PreparedQueryGroups {
+        Self::build(slots, |term: &MatchedTerm| term.clone())
+    }
+
+    /// The map of `query_groups`; `named` gives a term's text to keep (asked
+    /// once per distinct term).
+    fn build<G, T>(query_groups: &[G], named: impl Fn(&T) -> MatchedTerm) -> PreparedQueryGroups
+    where
+        G: AsRef<[T]>,
+        T: AsRef<str>,
+    {
+        let mut building: Vec<(MatchedTerm, Vec<usize>)> = Vec::new();
         let mut index: FxHashMap<&str, usize> = FxHashMap::default();
         for (gi, group) in query_groups.iter().enumerate() {
             for term in group.as_ref() {
-                let slot = Self::slot_for(term.as_ref(), &mut building, &mut index);
+                let slot = Self::slot_for(term.as_ref(), || named(term), &mut building, &mut index);
                 let groups = &mut building[slot].1;
                 if !groups.contains(&gi) {
                     groups.push(gi);
@@ -2650,10 +2669,10 @@ impl PreparedQueryGroups {
     /// Literal-term semantics: every term occurrence is its own AND group, so
     /// a term repeated N times must appear at least N times in the window.
     pub fn from_literal_terms<T: AsRef<str>>(query_terms: &[T]) -> PreparedQueryGroups {
-        let mut building: Vec<(String, Vec<usize>)> = Vec::new();
+        let mut building: Vec<(MatchedTerm, Vec<usize>)> = Vec::new();
         let mut index: FxHashMap<&str, usize> = FxHashMap::default();
         for (g, term) in query_terms.iter().enumerate() {
-            let slot = Self::slot_for(term.as_ref(), &mut building, &mut index);
+            let slot = Self::slot_for(term.as_ref(), || term.as_ref().into(), &mut building, &mut index);
             building[slot].1.push(g);
         }
         Self::freeze(building, query_terms.len())
@@ -2698,24 +2717,25 @@ impl PreparedQueryGroups {
     }
 
     /// The term's place in `building` (added when new). `index` borrows the
-    /// caller's terms: one copy per distinct term, a fast hash (a broad
+    /// caller's terms: `named` once per distinct term, a fast hash (a broad
     /// expansion hands over thousands of terms).
     fn slot_for<'a>(
         term: &'a str,
-        building: &mut Vec<(String, Vec<usize>)>,
+        named: impl FnOnce() -> MatchedTerm,
+        building: &mut Vec<(MatchedTerm, Vec<usize>)>,
         index: &mut FxHashMap<&'a str, usize>,
     ) -> usize {
         if let Some(&i) = index.get(term) {
             return i;
         }
         index.insert(term, building.len());
-        building.push((term.to_string(), Vec::with_capacity(1)));
+        building.push((named(), Vec::with_capacity(1)));
         building.len() - 1
     }
 
-    fn freeze(building: Vec<(String, Vec<usize>)>, group_count: usize) -> PreparedQueryGroups {
-        let mut term_to_groups = FxHashMap::default();
-        term_to_groups.reserve(building.len());
+    fn freeze(building: Vec<(MatchedTerm, Vec<usize>)>, group_count: usize) -> PreparedQueryGroups {
+        let mut ordinals = FxHashMap::default();
+        ordinals.reserve(building.len());
         let mut terms = Vec::with_capacity(building.len());
         let mut len_mask = 0u64;
         let mut second_byte = [0u64; 4];
@@ -2732,11 +2752,11 @@ impl PreparedQueryGroups {
                 None => has_empty = true,
             }
             terms.push(term.clone());
-            groups_by_ordinal.push(groups.clone());
-            term_to_groups.insert(term, PreparedTerm { ordinal, groups });
+            groups_by_ordinal.push(groups);
+            ordinals.insert(term, ordinal as u32);
         }
         PreparedQueryGroups {
-            term_to_groups,
+            ordinals,
             len_mask,
             second_byte,
             last_byte,
@@ -2776,7 +2796,7 @@ impl PreparedQueryGroups {
             .iter()
             .zip(&self.groups_by_ordinal)
             .map(|(term, groups)| {
-                let of = if term.contains(free) { forms.get(&term.replace(free, "")) } else { forms.get(term) };
+                let of = if term.contains(free) { forms.get(&term.replace(free, "")) } else { forms.get(term.as_str()) };
                 of?.iter().copied().find(|g| groups.contains(g))
             })
             .collect();
@@ -2831,7 +2851,7 @@ impl PreparedQueryGroups {
         }
         let count = building.len();
         let mut map = Self::freeze(building, group_count);
-        if map.term_to_groups.len() != count || !held.iter().all(|&h| h) {
+        if map.ordinals.len() != count || !held.iter().all(|&h| h) {
             return None;
         }
         map.typed = if typed.iter().any(Option::is_some) { typed } else { Vec::new() };
@@ -2858,9 +2878,14 @@ impl PreparedQueryGroups {
         &self.terms[ordinal]
     }
 
+    /// [`term_at`](Self::term_at), to share.
+    pub(crate) fn term_shared(&self, ordinal: usize) -> &MatchedTerm {
+        &self.terms[ordinal]
+    }
+
     /// The term's ordinal and groups, or None when it is not part of the
     /// query. Allocation-free: probes the map by `&str`.
-    pub fn get(&self, term: &str) -> Option<&PreparedTerm> {
+    pub fn get(&self, term: &str) -> Option<PreparedTerm<'_>> {
         if self.len_mask & (1u64 << term.len().min(63)) == 0 {
             return None; // no term has this byte length
         }
@@ -2874,7 +2899,8 @@ impl PreparedQueryGroups {
             None if !self.has_empty => return None,
             None => {}
         }
-        self.term_to_groups.get(term)
+        let ordinal = *self.ordinals.get(term)? as usize;
+        Some(PreparedTerm { ordinal, groups: self.groups_at(ordinal) })
     }
 
     /// The bytes the pre-filters key on: the second byte (the first byte when
@@ -2902,7 +2928,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::DocId;
 
 use crate::search::searcher::{CancelToken, PlacedHit};
-use crate::{Error, PreparedQueryGroups, Proximity, Result, SnippetWindowLocator};
+use crate::{Error, MatchedTerm, PreparedQueryGroups, Proximity, Result, SlotTerms, SnippetWindowLocator};
 
 /// Snippet flag: "…" before the window.
 pub const SNIPPET_FLAG_LEADING_ELLIPSIS: u32 = 1;
@@ -2951,8 +2977,8 @@ impl Snippet {
 /// One search's matched-term strings, numbered in first-seen order.
 #[derive(Debug, Default)]
 pub(crate) struct TermTable {
-    pub(crate) ids: std::collections::HashMap<String, u32>,
-    pub(crate) terms: Vec<String>,
+    pub(crate) ids: std::collections::HashMap<MatchedTerm, u32>,
+    pub(crate) terms: Vec<MatchedTerm>,
     pub(crate) sent: usize,
     /// Per matcher, each prepared term ordinal's search-wide id
     /// ([`MARK_UNSET`] until first seen, [`MARK_DROPPED`] for an
@@ -2967,13 +2993,13 @@ const MARK_UNSET: u32 = u32::MAX;
 const MARK_DROPPED: u32 = u32::MAX - 1;
 
 impl TermTable {
-    fn id_of(&mut self, term: &str) -> u32 {
-        if let Some(&id) = self.ids.get(term) {
+    fn id_of(&mut self, term: &MatchedTerm) -> u32 {
+        if let Some(&id) = self.ids.get(term.as_str()) {
             return id;
         }
         let id = self.terms.len() as u32;
-        self.terms.push(term.to_string());
-        self.ids.insert(term.to_string(), id);
+        self.terms.push(term.clone());
+        self.ids.insert(term.clone(), id);
         id
     }
 }
@@ -3016,10 +3042,10 @@ pub struct SnippetSession {
     pub(crate) force_positions: bool,
     /// Terms matched only by [`GroupSpec::Unmarked`](crate::GroupSpec::Unmarked) members: their marks
     /// are dropped. Empty (the usual case): nothing is checked.
-    pub(crate) unmarked: std::collections::HashSet<String>,
+    pub(crate) unmarked: std::collections::HashSet<MatchedTerm>,
     /// Each query group's matched index terms, by group (see
     /// [`group_terms`](Self::group_terms)).
-    pub(crate) group_terms: Vec<Vec<String>>,
+    pub(crate) group_terms: Vec<SlotTerms>,
     /// See [`set_match_mode`](Self::set_match_mode).
     pub(crate) match_mode: crate::MatchMode,
     /// The locators pick the word-tightest window (an index with
@@ -3038,7 +3064,7 @@ pub struct SnippetSession {
 pub(crate) struct LineSearch {
     pub(crate) plan: std::sync::Arc<crate::search::_regex::line::LinePlan>,
     /// The pattern as the host typed it: the one term of the term table.
-    pub(crate) term: String,
+    pub(crate) term: MatchedTerm,
     /// The index's lines are built of parts (`LineFields::text_parts`): the
     /// line view reads them as its scanner does ([`LineView::set_parts`](crate::search::_regex::line::LineView::set_parts)).
     pub(crate) parts: bool,
@@ -3115,9 +3141,11 @@ impl TermMaps<'_> {
 }
 
 /// One way a line can match: prepared terms plus the filters to apply.
+/// A clone shares the terms (a streamed search's hit filter and cross-line
+/// pass each hold one).
 #[derive(Clone)]
 pub(crate) struct Matcher {
-    pub(crate) prepared: PreparedQueryGroups,
+    pub(crate) prepared: std::sync::Arc<PreparedQueryGroups>,
     pub(crate) original_group_count: usize,
     pub(crate) require_ordered: bool,
     pub(crate) max_word_distance: usize,
@@ -3411,7 +3439,7 @@ fn join_lines<'a>(lines: &[(u64, &'a str)]) -> std::borrow::Cow<'a, str> {
 /// within the limits is dropped.
 #[derive(Clone)]
 pub(crate) struct NegativeFilter {
-    pub(crate) prepared: PreparedQueryGroups,
+    pub(crate) prepared: std::sync::Arc<PreparedQueryGroups>,
     pub(crate) max_word_distance: usize,
     pub(crate) require_ordered: bool,
     /// Otzaria's proximity: replaces the two FtsLib limits above.
@@ -3995,8 +4023,8 @@ impl SnippetSession {
         for m in items.chunks_exact_mut(stride) {
             let ordinal = m[stride - 1] as usize;
             if ids[ordinal] == MARK_UNSET {
-                let term = prepared.term_at(ordinal);
-                ids[ordinal] = if self.unmarked.contains(term) { MARK_DROPPED } else { table.id_of(term) };
+                let term = prepared.term_shared(ordinal);
+                ids[ordinal] = if self.unmarked.contains(term.as_str()) { MARK_DROPPED } else { table.id_of(term) };
             }
             m[stride - 1] = ids[ordinal];
             dropped |= ids[ordinal] == MARK_DROPPED;
@@ -4156,14 +4184,14 @@ impl SnippetSession {
     }
 
     /// Terms added to the term table since the previous call, in id order.
-    pub fn take_new_terms(&mut self) -> Vec<String> {
+    pub fn take_new_terms(&mut self) -> Vec<MatchedTerm> {
         let fresh = self.terms.terms[self.terms.sent..].to_vec();
         self.terms.sent = self.terms.terms.len();
         fresh
     }
 
     /// Every term so far, by id.
-    pub fn all_terms(&self) -> &[String] {
+    pub fn all_terms(&self) -> &[MatchedTerm] {
         &self.terms.terms
     }
 
@@ -4172,7 +4200,7 @@ impl SnippetSession {
     /// group that was not searched or matched nothing has an empty list.
     /// Always one list per group (all empty when the search returned before the
     /// main query's terms were read); empty for a line-regex search.
-    pub fn group_terms(&self) -> &[Vec<String>] {
+    pub fn group_terms(&self) -> &[SlotTerms] {
         &self.group_terms
     }
 

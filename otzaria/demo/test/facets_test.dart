@@ -58,6 +58,35 @@ void main() {
     expect(c.topCategories.firstWhere((t) => t.id == 2).subCategories.single.path, '/y/x');
   });
 
+  // Issue #55: one bad title failed the whole catalog, so no search filter worked.
+  test('catalog: a bad row is told and does not stop the others', () {
+    final dir = Directory.systemTemp.createTempSync('facets_bad_rows');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final w = sqlite3.open('${dir.path}/seforim.db');
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId, title, orderIndex)');
+    w.execute('CREATE TABLE book (id, categoryId, title, orderIndex)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'A', 0), (2, 1, CAST(x'42FF' AS TEXT), 'x')");
+    w.execute("INSERT INTO book VALUES (1, 1, 'Good', 0), (2, 2, CAST(x'43FF44' AS TEXT), 1), "
+        "(3, 'y', 7, 0), ('z', 1, 'No id', 0), (5, 1, NULL, 0)");
+    w.close();
+    final db = SeforimDb.open('${dir.path}/seforim.db');
+    addTearDown(db.close);
+    final c = Catalog.read(db);
+    expect({for (final b in c.books.values) b.id: b.title}, {1: 'Good', 2: 'C\ufffdD', 3: '7', 5: ''});
+    expect(c.books[2]!.facet, '/A/B\ufffd/2');
+    expect(c.offTreeBooks.map((b) => b.id), [3]);
+    expect(facetCounts({1: 1, 2: 1}, c)['/A'], 2);
+    expect(c.problems, [
+      'category 2: the title is not valid UTF-8, shown as "B\ufffd"',
+      'category 2: orderIndex is not a number',
+      'book 2: the title is not valid UTF-8, shown as "C\ufffdD"',
+      'book 3: categoryId is not a number',
+      'book: a row whose id is not a number is left out',
+    ]);
+  });
+
   test('facetCounts: per-book counts summed up the tree (Otzaria buildFacetCountsFromBookCounts)', () {
     final f = facetCounts({1: 2, 2: 3, 3: 1, 4: 0, 99: 5}, catalog);
     expect(f, {

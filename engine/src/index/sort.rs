@@ -2,7 +2,7 @@
 //!
 //! When the host's catalog order changes (books move in the tree), the index
 //! can be brought to the new order without re-indexing: ONE reordering merge
-//! (tantivy `IndexWriter::merge_reordered`) writes the lines in the new order
+//! (tantivy `IndexWriter::merge_with` with a plan) writes the lines in the new order
 //! and rewrites each line's `position`. The host gives the new order of the
 //! books; every book keeps its lines in their old order and their old spacing
 //! (`position - first position of the book`), and the books are packed in the

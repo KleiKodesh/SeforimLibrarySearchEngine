@@ -35,6 +35,7 @@ pub mod search {
     pub(crate) mod _same_section;
     pub mod _saved_matcher;
     pub mod _wildcard;
+    pub mod matched_term;
     pub mod options;
     pub mod order;
     pub mod searcher;
@@ -56,6 +57,7 @@ pub use index::lines::{
 };
 pub use index::sort::{ResortProgressFn, ResortStage};
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
+pub use search::matched_term::{MatchedTerm, SlotTerms};
 pub use search::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
 pub use search::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
@@ -186,6 +188,50 @@ impl Error {
             K::StorageFull | K::QuotaExceeded | K::FileTooLarge | K::ReadOnlyFilesystem | K::WriteZero
         );
         !full && matches!(io_kind(io), ErrorKind::Passing | ErrorKind::Busy)
+    }
+
+    /// The same failure ([`Self::kind`], [`Self::may_pass_soon`]) with `what` before its
+    /// message (a message whose start is a contract, e.g. busy, stays as it is).
+    pub fn within(&self, what: &str) -> Error {
+        use std::io::{Error as Io, ErrorKind as K};
+        let message = format!("{what}: {self}");
+        let io = match self {
+            Error::Io(e) => Some(e),
+            Error::Tantivy(e) => tantivy_io(e),
+            _ => None,
+        };
+        if let Some(e) = io {
+            return Error::Io(Io::new(e.kind(), message));
+        }
+        match self.kind() {
+            // not an I/O error: no short retry
+            ErrorKind::Passing => Error::Tantivy(tantivy::TantivyError::SystemError(message)),
+            ErrorKind::Damaged => Error::Io(Io::new(K::InvalidData, message)),
+            ErrorKind::SavedMatcher => Error::SavedMatcher(message),
+            ErrorKind::Other => Error::Unsupported(message),
+            // hosts read how these messages start
+            ErrorKind::Cancelled | ErrorKind::Busy | ErrorKind::StaleResume | ErrorKind::NeedsRebuild => self.clone(),
+        }
+    }
+}
+
+/// For a failure told more than once (a stream's later pulls, a background
+/// merge's waiters): an I/O error keeps its OS code, or its kind and message.
+impl Clone for Error {
+    fn clone(&self) -> Error {
+        match self {
+            Error::Tantivy(e) => Error::Tantivy(e.clone()),
+            Error::Io(e) => Error::Io(match e.raw_os_error() {
+                Some(code) => std::io::Error::from_raw_os_error(code),
+                None => std::io::Error::new(e.kind(), e.to_string()),
+            }),
+            Error::Unsupported(m) => Error::Unsupported(m.clone()),
+            Error::Cancelled => Error::Cancelled,
+            Error::StaleResume => Error::StaleResume,
+            Error::Busy(m) => Error::Busy(m.clone()),
+            Error::SavedMatcher(m) => Error::SavedMatcher(m.clone()),
+            Error::NeedsRebuild(m) => Error::NeedsRebuild(m.clone()),
+        }
     }
 }
 

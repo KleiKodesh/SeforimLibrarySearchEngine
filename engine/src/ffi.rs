@@ -4964,7 +4964,8 @@ pub unsafe extern "C" fn se_search_take_new_terms(search: *mut SearchResult) -> 
 pub unsafe extern "C" fn se_search_group_terms(search: *const SearchResult) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let search = search.as_ref().ok_or("null search")?;
-        Ok(out_value(search.session.group_terms())?)
+        let groups: Vec<&[seforim_engine::MatchedTerm]> = search.session.group_terms().iter().map(|g| &g[..]).collect();
+        Ok(out_value(&groups)?)
     })
 }
 

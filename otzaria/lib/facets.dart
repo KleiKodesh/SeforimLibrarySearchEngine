@@ -9,6 +9,9 @@
 /// where they occur.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:otzaria_search/otzaria_search.dart';
 
 import 'seforim_db_sqlite.dart';
@@ -73,7 +76,7 @@ class CatalogBook {
 
 /// The library: the category tree and its books, read once from seforim.db.
 class Catalog {
-  Catalog(this.topCategories, this.books);
+  Catalog(this.topCategories, this.books, {this.problems = const []});
 
   /// The library root's sub-categories (Otzaria's Library children).
   final List<CatalogCategory> topCategories;
@@ -81,27 +84,64 @@ class Catalog {
   /// Every book by id.
   final Map<int, CatalogBook> books;
 
+  /// The rows of seforim.db [read] could not take as they are, one message
+  /// each (for the host's log): what was wrong and what stands in its place.
+  final List<String> problems;
+
   /// Books with no known category (Otzaria `offTreeBooks`): listed under the
   /// root, counted in the root only.
   Iterable<CatalogBook> get offTreeBooks => books.values.where((b) => b.category == null);
 
   /// Reads `category` (id, parentId, title, orderIndex) and `book` (id,
   /// categoryId, title, orderIndex); a missing `orderIndex` reads as 0.
+  ///
+  /// A bad row never fails the catalog and is told in [problems]: a title
+  /// that is not valid UTF-8 keeps its readable letters (U+FFFD for the
+  /// rest), a parent, category or order that is not a number reads as none,
+  /// and only a row whose id is not a number is left out.
   static Catalog read(SeforimDb db) {
     final d = db.db;
     bool has(String table, String col) => d.select('PRAGMA table_info($table)').any((r) => r['name'] == col);
     final catOrder = has('category', 'orderIndex') ? 'orderIndex' : '0';
     final bookOrder = has('book', 'orderIndex') ? 'orderIndex' : '0';
-    return fromRows(
-      [
-        for (final r in d.select('SELECT id, parentId, title, $catOrder AS o FROM category'))
-          (r['id'] as int, r['parentId'] as int?, (r['title'] as String?) ?? '', (r['o'] as int?) ?? 0)
-      ],
-      [
-        for (final r in d.select('SELECT id, categoryId, title, $bookOrder AS o FROM book'))
-          (r['id'] as int, r['categoryId'] as int?, (r['title'] as String?) ?? '', (r['o'] as int?) ?? 0)
-      ],
-    );
+    final problems = <String>[];
+    // the title as bytes, a text or blob in a number's place as '': sqlite3
+    // throws on a TEXT value that is not valid UTF-8
+    String numberOf(String c) => "CASE WHEN typeof($c) IN ('text', 'blob') THEN '' ELSE $c END";
+    List<(int, int?, String, int)> rows(String table, String parent, String order) {
+      final out = <(int, int?, String, int)>[];
+      final sql = 'SELECT ${numberOf('id')}, ${numberOf(parent)}, CAST(title AS BLOB), ${numberOf(order)} FROM $table';
+      for (final r in d.select(sql).rows) {
+        final id = r[0];
+        if (id is! int) {
+          problems.add('$table: a row whose id is not a number is left out');
+          continue;
+        }
+        int? number(int column, String name) {
+          final v = r[column];
+          if (v is int?) return v;
+          problems.add('$table $id: $name is not a number');
+          return null;
+        }
+
+        final bytes = r[2] as Uint8List?;
+        var title = '';
+        if (bytes != null) {
+          try {
+            title = utf8.decode(bytes);
+          } on FormatException {
+            title = utf8.decode(bytes, allowMalformed: true);
+            problems.add('$table $id: the title is not valid UTF-8, shown as "$title"');
+          }
+        }
+        out.add((id, number(1, parent), title, number(3, 'orderIndex') ?? 0));
+      }
+      return out;
+    }
+
+    final built =
+        fromRows(rows('category', 'parentId', catOrder), rows('book', 'categoryId', bookOrder));
+    return Catalog(built.topCategories, built.books, problems: problems);
   }
 
   /// Builds the tree from rows: categories (id, parentId, title, order) and

@@ -584,7 +584,10 @@ fn a_failed_background_merge_keeps_its_record() {
     w.close_wait().unwrap();
     let (file, sound) = break_a_store(dir.path());
     assert!(index.start_background_merge(None).unwrap());
-    assert!(index.wait_background_merge().is_err());
+    // the failure keeps the merge thread's error kind
+    let failed = index.wait_background_merge().unwrap_err();
+    assert_eq!(failed.kind(), ErrorKind::Damaged, "{failed}");
+    assert!(failed.to_string().starts_with("background merge failed: "), "{failed}");
     assert!(index.background_merge_pending());
     write_in_place(&file, &sound);
     assert!(index.start_background_merge(None).unwrap());
@@ -656,4 +659,37 @@ fn only_a_passing_io_error_is_tried_again() {
     let panicked = tantivy::TantivyError::SystemError("Merge thread panicked".into());
     assert!(!Error::Tantivy(panicked).may_pass_soon());
     assert!(!Error::Cancelled.may_pass_soon());
+}
+
+/// A failure told again, or with where it happened, keeps its kind and whether a retry may
+/// pass: a stream's later pulls and a background merge's waiter read these.
+#[test]
+fn an_error_told_again_keeps_its_kind() {
+    use seforim_engine::{Error, ErrorKind};
+    use std::io::{Error as Io, ErrorKind as K};
+    use tantivy::TantivyError as T;
+    let io = |k: K| Error::Io(Io::new(k, "read"));
+    let cases = [
+        (io(K::PermissionDenied), ErrorKind::Passing, true),
+        (io(K::StorageFull), ErrorKind::Passing, false),
+        (io(K::NotFound), ErrorKind::Damaged, false),
+        (Error::Io(Io::from_raw_os_error(2)), ErrorKind::Damaged, false),
+        (Error::Tantivy(T::from(Io::new(K::TimedOut, "read"))), ErrorKind::Passing, true),
+        (Error::Tantivy(T::SystemError("no thread".into())), ErrorKind::Passing, false),
+        (Error::Tantivy(T::SchemaError("no field".into())), ErrorKind::Damaged, false),
+        (Error::Busy("busy: held".into()), ErrorKind::Busy, false),
+        (Error::SavedMatcher("old bytes".into()), ErrorKind::SavedMatcher, false),
+        (Error::NeedsRebuild("old layout".into()), ErrorKind::NeedsRebuild, false),
+        (Error::StaleResume, ErrorKind::StaleResume, false),
+        (Error::Cancelled, ErrorKind::Cancelled, false),
+        (Error::Unsupported("no".into()), ErrorKind::Other, false),
+    ];
+    for (error, kind, retry) in cases {
+        let (again, within) = (error.clone(), error.within("the merge"));
+        for (e, how) in [(&error, "itself"), (&again, "again"), (&within, "within")] {
+            assert_eq!((e.kind(), e.may_pass_soon()), (kind, retry), "{how}: {e}");
+        }
+        assert_eq!(again.to_string(), error.to_string());
+    }
+    assert_eq!(Error::Unsupported("no".into()).within("the merge").to_string(), "the merge: no");
 }

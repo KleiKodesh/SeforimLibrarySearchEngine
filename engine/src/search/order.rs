@@ -67,6 +67,7 @@ use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, Score, Searcher, SegmentReader, Term};
 
 use crate::search::_doc_union::DocUnion;
+use crate::search::matched_term::{MatchedTerm, SlotTerms};
 use crate::search::options::GroupSpec;
 use crate::search::searcher::{CancelToken, PlacedHit};
 use crate::{Error, Result};
@@ -431,7 +432,7 @@ pub(crate) struct MainPlan<'a> {
     /// The searchable slots, in query order.
     pub slots: Vec<&'a GroupSpec>,
     /// The terms each slot's walk matched (aligned with `slots`).
-    pub terms: Vec<Vec<String>>,
+    pub terms: Vec<SlotTerms>,
 }
 
 /// Everything a relevance score is made of.
@@ -454,7 +455,7 @@ pub(crate) struct ScorePlan<'a> {
     /// match uncertain (scoring disabled).
     pub main_membership: Option<Box<dyn Weight>>,
     /// Per phrase alternative: its slots and the terms each matched.
-    pub phrases: Vec<(&'a [GroupSpec], Vec<Vec<String>>)>,
+    pub phrases: Vec<(&'a [GroupSpec], Vec<SlotTerms>)>,
     /// The main query is several words anywhere in the line (Otzaria's
     /// paragraph scope): Otzaria builds each alternative in that scope too,
     /// so it scores 1 per word (all required), not a phrase BM25.
@@ -464,7 +465,7 @@ pub(crate) struct ScorePlan<'a> {
     /// matched. Otzaria's `build_lexical_fuzzy_query` scores them in place
     /// of the quoted words' own clauses: its verified phrase (one per
     /// word) and the typed words' phrase BM25 (slop 1).
-    pub required: Vec<(&'a [GroupSpec], Vec<Vec<String>>)>,
+    pub required: Vec<(&'a [GroupSpec], Vec<SlotTerms>)>,
     /// The boosts in effect (the host's [`RelevanceParams`]).
     pub boosts: Boosts,
 }
@@ -1442,18 +1443,18 @@ impl tantivy::postings::Postings for TextPostings {
 
 /// A phrase of `terms` (one term list per slot, offsets 0..k) on one
 /// segment; None when a slot has no term there.
-fn phrase_part(
+fn phrase_part<G: AsRef<[T]>, T: AsRef<str>>(
     segment: &SegmentReader,
     inverted: &InvertedIndexReader,
     field: Field,
-    terms: &[Vec<String>],
+    terms: &[G],
     bm25: Option<Bm25Weight>,
     slop: u32,
     constant: Option<Score>,
 ) -> Result<Option<Part>> {
     let mut slots = Vec::with_capacity(terms.len());
     for (i, t) in terms.iter().enumerate() {
-        match open_union(inverted, field, t, IndexRecordOption::WithFreqsAndPositions)? {
+        match open_union(inverted, field, t.as_ref(), IndexRecordOption::WithFreqsAndPositions)? {
             Some(u) => slots.push((i, u)),
             None => return Ok(None),
         }
@@ -1465,7 +1466,7 @@ fn phrase_part(
 /// The main query's segment-independent pieces.
 pub(crate) struct MainWeights {
     /// Single advanced slot: the matched terms by tier (None: flat 1).
-    tiers: Option<[Vec<String>; 4]>,
+    tiers: Option<[Vec<MatchedTerm>; 4]>,
     /// Per fuzzy slot (aligned with the slots; None for other slots).
     fuzzy: Vec<Option<FuzzyWeights>>,
     /// Phrase shape's BM25.
@@ -1478,7 +1479,7 @@ pub(crate) struct MainWeights {
     /// Lexical fuzzy mode's quoted phrases (`ScorePlan::required`): per
     /// phrase, its slots' matched terms, the typed words' spellings and
     /// their phrase BM25.
-    required: Vec<(Vec<Vec<String>>, Vec<Vec<String>>, Bm25Weight)>,
+    required: Vec<(Vec<SlotTerms>, Vec<Vec<String>>, Bm25Weight)>,
     /// Per slot: a word typed inside one of `required`'s phrases (no clause
     /// of its own).
     quoted_slot: Vec<bool>,
@@ -1496,7 +1497,7 @@ struct FuzzyWeights {
     /// The exact word and its quote-free spelling: spellings + BM25.
     exact: Vec<(Vec<String>, Bm25Weight)>,
     /// The terms the edit-distance automaton matches (`FUZZY_BOOST_FUZZY`).
-    fuzzy_terms: Vec<String>,
+    fuzzy_terms: SlotTerms,
     /// The dictionary forms' spelling terms (`FUZZY_BOOST_LEXICAL`).
     forms: Vec<String>,
     /// Distance 0 outside the lexical fuzzy query: the quote-free form's
@@ -1579,7 +1580,7 @@ impl MainWeights {
             // the slot's terms the automaton matches (a form's terms only
             // when within the distance too, as Otzaria's two clauses)
             let fuzzy_terms = if f.distance == 0 {
-                Vec::new()
+                SlotTerms::from(Vec::new())
             } else if f.forms.is_empty() {
                 m.terms[i].clone()
             } else {
@@ -1624,7 +1625,7 @@ impl MainWeights {
                     let mut r = Vec::new();
                     roots(m.slots[0], &mut r);
                     let r = TierRoots::new(&r);
-                    let mut tiers: [Vec<String>; 4] = Default::default();
+                    let mut tiers: [Vec<MatchedTerm>; 4] = Default::default();
                     for t in &m.terms[0] {
                         tiers[usize::from(r.tier(t))].push(t.clone());
                     }
@@ -1720,7 +1721,7 @@ impl MainWeights {
     ) -> Result<Vec<Part>> {
         let mut parts = Vec::new();
         let basic = IndexRecordOption::Basic;
-        let slot_const = |terms: &[String], boost: Score, parts: &mut Vec<Part>| -> Result<()> {
+        let slot_const = |terms: &[MatchedTerm], boost: Score, parts: &mut Vec<Part>| -> Result<()> {
             if let Some(union) = DocUnion::open(inverted, field, terms, basic)? {
                 parts.push(Part::Const { union, boost });
             }
@@ -1743,7 +1744,9 @@ impl MainWeights {
                 slot_const(&f.fuzzy_terms, boosts.fuzzy_edit, parts)?;
             }
             if !f.forms.is_empty() {
-                slot_const(&f.forms, boosts.fuzzy_lexical, parts)?;
+                if let Some(union) = DocUnion::open(inverted, field, &f.forms, basic)? {
+                    parts.push(Part::Const { union, boost: boosts.fuzzy_lexical });
+                }
             }
             if let Some((spellings, bm25)) = &f.quoteless {
                 if let Some(union) = DocUnion::open(inverted, field, spellings, IndexRecordOption::Basic)? {
@@ -1862,7 +1865,7 @@ impl MainWeights {
 pub(crate) fn bm25_scores(
     searcher: &Searcher,
     field: Field,
-    slot_terms: &[Vec<String>],
+    slot_terms: &[SlotTerms],
     keys: &[(u32, DocId)],
     otzaria: OtzariaScores,
     cancel: Option<&CancelToken>,
@@ -1871,14 +1874,14 @@ pub(crate) fn bm25_scores(
         return phrase_scores(searcher, field, slot_terms, keys, cancel);
     }
     let term_freq_one = otzaria != OtzariaScores::Off;
-    let slots: Vec<(&[String], Bm25Weight)> = slot_terms
+    let slots: Vec<(&[MatchedTerm], Bm25Weight)> = slot_terms
         .iter()
         .filter(|t| !t.is_empty())
         .map(|t| -> Result<_> {
             let terms: Vec<Term> = t.iter().map(|s| Term::from_field_text(field, s)).collect();
             let stats = SharedStatistics { inner: searcher, group: &terms };
             let bm25 = Bm25Weight::for_terms(&stats, &terms[..1])?;
-            Ok((t.as_slice(), bm25))
+            Ok((&t[..], bm25))
         })
         .collect::<Result<_>>()?;
     if slots.is_empty() {
@@ -1958,7 +1961,7 @@ pub(crate) enum OtzariaScores {
 fn phrase_scores(
     searcher: &Searcher,
     field: Field,
-    slot_terms: &[Vec<String>],
+    slot_terms: &[SlotTerms],
     keys: &[(u32, DocId)],
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<Score>> {
@@ -2280,13 +2283,14 @@ pub struct NeedTexts(pub Vec<u64>);
 /// builds them: each combination of the words' spellings (up to [`MAX_SPELLING_PHRASES`]; past
 /// that one phrase over each word's spellings) with its BM25 weight, the words' IDFs summed over
 /// each word's spellings' doc frequencies ([`GroupStatistics`]).
-fn phrase_weights(
+fn phrase_weights<G: AsRef<[T]>, T: AsRef<str> + Clone>(
     searcher: &Searcher,
     field: Field,
-    spellings_of: &[Vec<String>],
-) -> Result<Vec<(Vec<Vec<String>>, Bm25Weight)>> {
+    spellings_of: &[G],
+) -> Result<Vec<(Vec<Vec<T>>, Bm25Weight)>> {
+    let spellings_of: Vec<&[T]> = spellings_of.iter().map(|s| s.as_ref()).collect();
     let groups: Vec<Vec<Term>> =
-        spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect()).collect();
+        spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t.as_ref())).collect()).collect();
     let stats = GroupStatistics { inner: searcher, groups: &groups };
     let mut phrases = Vec::new();
     let combinations = spellings_of
@@ -2299,18 +2303,18 @@ fn phrase_weights(
                 let mut rest = pick;
                 let mut slots = Vec::with_capacity(spellings_of.len());
                 let mut terms = Vec::with_capacity(spellings_of.len());
-                for s in spellings_of {
+                for s in &spellings_of {
                     let t = &s[rest % s.len()];
                     rest /= s.len();
                     slots.push(vec![t.clone()]);
-                    terms.push(Term::from_field_text(field, t));
+                    terms.push(Term::from_field_text(field, t.as_ref()));
                 }
                 phrases.push((slots, Bm25Weight::for_terms(&stats, &terms)?));
             }
         }
         None => {
             let terms: Vec<Term> = groups.iter().map(|g| g[0].clone()).collect();
-            phrases.push((spellings_of.to_vec(), Bm25Weight::for_terms(&stats, &terms)?));
+            phrases.push((spellings_of.iter().map(|s| s.to_vec()).collect(), Bm25Weight::for_terms(&stats, &terms)?));
         }
     }
     Ok(phrases)

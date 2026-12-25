@@ -16,7 +16,10 @@ pub type SlotTerms = Arc<[MatchedTerm]>;
 
 /// The terms `sink` collected (it is drained).
 pub(crate) fn slot_terms(sink: &tantivy::query::MatchedTermsSink) -> SlotTerms {
-    sink.take_strings().into_iter().map(MatchedTerm::from).collect()
+    sink.take_strings()
+        .into_iter()
+        .map(MatchedTerm::from)
+        .collect()
 }
 
 impl MatchedTerm {

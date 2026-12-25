@@ -15,7 +15,10 @@ const LINES: u64 = 20_000;
 
 /// A word of its own for each number: its digits as the letters a..j.
 fn word(n: u64) -> String {
-    format!("{n:06}").bytes().map(|d| (d - b'0' + b'a') as char).collect()
+    format!("{n:06}")
+        .bytes()
+        .map(|d| (d - b'0' + b'a') as char)
+        .collect()
 }
 
 fn feed(w: &mut LineWriter, commits: u64) {
@@ -38,7 +41,14 @@ fn feed(w: &mut LineWriter, commits: u64) {
 
 /// `LINES` lines, a word of its own in each, in two segments.
 fn two_segments(dir: &Path) -> LineIndex {
-    let index = LineIndex::create_sample(dir, IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let index = LineIndex::create_sample(
+        dir,
+        IndexOptions {
+            positions: true,
+            keep_marks: false,
+        },
+    )
+    .unwrap();
     let mut w = index.writer(60_000_000, 1).unwrap();
     feed(&mut w, 2);
     drop(w);
@@ -47,14 +57,21 @@ fn two_segments(dir: &Path) -> LineIndex {
 }
 
 fn segments(index: &LineIndex) -> Vec<String> {
-    let mut ids: Vec<_> = index.searcher().segment_readers().iter().map(|s| s.segment_id().uuid_string()).collect();
+    let mut ids: Vec<_> = index
+        .searcher()
+        .segment_readers()
+        .iter()
+        .map(|s| s.segment_id().uuid_string())
+        .collect();
     ids.sort();
     ids
 }
 
 fn files(dir: &Path) -> Vec<String> {
-    let mut names: Vec<_> =
-        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
     names.sort();
     names
 }
@@ -63,7 +80,11 @@ fn assert_every_line(index: &LineIndex) {
     let mut ids = Vec::new();
     for segment in index.searcher().segment_readers() {
         let column = fast_u64(segment, index.fields().line_id).unwrap();
-        ids.extend(segment.doc_ids_alive().map(|doc| column.first(doc).unwrap()));
+        ids.extend(
+            segment
+                .doc_ids_alive()
+                .map(|doc| column.first(doc).unwrap()),
+        );
     }
     ids.sort_unstable();
     assert!(ids.into_iter().eq(0..LINES));
@@ -88,7 +109,11 @@ fn a_cancelled_merge_leaves_the_segments_and_files_as_they_were() {
     let token = CancelToken::new();
     let (progress, reports) = stop_at(&token, 0);
     let index = two_segments(whole.path());
-    index.writer(60_000_000, 1).unwrap().merge_all_cancellable(Some(&token), Some(progress)).unwrap();
+    index
+        .writer(60_000_000, 1)
+        .unwrap()
+        .merge_all_cancellable(Some(&token), Some(progress))
+        .unwrap();
     assert_eq!(index.searcher().segment_readers().len(), 1);
     let reports = reports.load(Ordering::Relaxed);
     assert!(reports > 2, "{reports} reports");
@@ -100,8 +125,15 @@ fn a_cancelled_merge_leaves_the_segments_and_files_as_they_were() {
         let token = CancelToken::new();
         let (progress, seen) = stop_at(&token, stop);
         let w = index.writer(60_000_000, 1).unwrap();
-        assert!(matches!(w.merge_all_cancellable(Some(&token), Some(progress)), Err(Error::Cancelled)));
-        assert_eq!(seen.load(Ordering::Relaxed), stop, "the merge went on after the cancel");
+        assert!(matches!(
+            w.merge_all_cancellable(Some(&token), Some(progress)),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(
+            seen.load(Ordering::Relaxed),
+            stop,
+            "the merge went on after the cancel"
+        );
         assert_eq!(segments(&index), segments_before);
         assert_eq!(files(dir.path()), files_before);
         assert_every_line(&index);
@@ -116,12 +148,22 @@ fn a_cancelled_merge_leaves_the_segments_and_files_as_they_were() {
 #[test]
 fn a_cancelled_final_merge_of_a_full_build_keeps_every_commit() {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let index = LineIndex::create_sample(
+        dir.path(),
+        IndexOptions {
+            positions: true,
+            keep_marks: false,
+        },
+    )
+    .unwrap();
     let mut w = index.writer_auto().unwrap();
     feed(&mut w, 10);
     let token = CancelToken::new();
     token.cancel();
-    assert!(matches!(w.merge_all_cancellable(Some(&token), None), Err(Error::Cancelled)));
+    assert!(matches!(
+        w.merge_all_cancellable(Some(&token), None),
+        Err(Error::Cancelled)
+    ));
     assert!(index.searcher().segment_readers().len() > 1);
     assert_every_line(&index);
     index.writer_auto().unwrap().merge_all().unwrap();
@@ -139,7 +181,10 @@ fn a_stopped_background_merge_is_finished_later() {
     assert!(!index.background_merge_running());
     assert_every_line(&index);
     if index.searcher().segment_readers().len() > 1 {
-        assert!(index.background_merge_pending(), "a stopped merge lost its record");
+        assert!(
+            index.background_merge_pending(),
+            "a stopped merge lost its record"
+        );
     }
     index.start_background_merge(None).unwrap();
     index.wait_background_merge().unwrap();
@@ -170,7 +215,10 @@ fn a_cancelled_sidecar_build_stops_in_the_middle_of_its_terms() {
     for stop in [100_000, TERMS + 100_000] {
         let (built, read) = build(stop);
         assert!(built.is_err_and(|e| e.0 == BUILD_CANCELLED));
-        assert!(read >= stop && read <= stop + 65_536, "cancelled at term {stop}, read {read}");
+        assert!(
+            read >= stop && read <= stop + 65_536,
+            "cancelled at term {stop}, read {read}"
+        );
     }
 }
 
@@ -183,7 +231,10 @@ fn a_cancelled_sidecar_build_leaves_the_index_searchable() {
     let files_before = files(dir.path());
     let token = CancelToken::new();
     token.cancel();
-    assert!(matches!(index.build_fm_sidecar_cancellable(Some(&token)), Err(Error::Cancelled)));
+    assert!(matches!(
+        index.build_fm_sidecar_cancellable(Some(&token)),
+        Err(Error::Cancelled)
+    ));
     assert!(!index.has_fm_sidecar());
     assert_eq!(files(dir.path()), files_before);
     assert_every_line(&index);

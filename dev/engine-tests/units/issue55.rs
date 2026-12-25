@@ -587,7 +587,10 @@ fn a_failed_background_merge_keeps_its_record() {
     // the failure keeps the merge thread's error kind
     let failed = index.wait_background_merge().unwrap_err();
     assert_eq!(failed.kind(), ErrorKind::Damaged, "{failed}");
-    assert!(failed.to_string().starts_with("background merge failed: "), "{failed}");
+    assert!(
+        failed.to_string().starts_with("background merge failed: "),
+        "{failed}"
+    );
     assert!(index.background_merge_pending());
     write_in_place(&file, &sound);
     assert!(index.start_background_merge(None).unwrap());
@@ -673,13 +676,37 @@ fn an_error_told_again_keeps_its_kind() {
         (io(K::PermissionDenied), ErrorKind::Passing, true),
         (io(K::StorageFull), ErrorKind::Passing, false),
         (io(K::NotFound), ErrorKind::Damaged, false),
-        (Error::Io(Io::from_raw_os_error(2)), ErrorKind::Damaged, false),
-        (Error::Tantivy(T::from(Io::new(K::TimedOut, "read"))), ErrorKind::Passing, true),
-        (Error::Tantivy(T::SystemError("no thread".into())), ErrorKind::Passing, false),
-        (Error::Tantivy(T::SchemaError("no field".into())), ErrorKind::Damaged, false),
+        (
+            Error::Io(Io::from_raw_os_error(2)),
+            ErrorKind::Damaged,
+            false,
+        ),
+        (
+            Error::Tantivy(T::from(Io::new(K::TimedOut, "read"))),
+            ErrorKind::Passing,
+            true,
+        ),
+        (
+            Error::Tantivy(T::SystemError("no thread".into())),
+            ErrorKind::Passing,
+            false,
+        ),
+        (
+            Error::Tantivy(T::SchemaError("no field".into())),
+            ErrorKind::Damaged,
+            false,
+        ),
         (Error::Busy("busy: held".into()), ErrorKind::Busy, false),
-        (Error::SavedMatcher("old bytes".into()), ErrorKind::SavedMatcher, false),
-        (Error::NeedsRebuild("old layout".into()), ErrorKind::NeedsRebuild, false),
+        (
+            Error::SavedMatcher("old bytes".into()),
+            ErrorKind::SavedMatcher,
+            false,
+        ),
+        (
+            Error::NeedsRebuild("old layout".into()),
+            ErrorKind::NeedsRebuild,
+            false,
+        ),
         (Error::StaleResume, ErrorKind::StaleResume, false),
         (Error::Cancelled, ErrorKind::Cancelled, false),
         (Error::Unsupported("no".into()), ErrorKind::Other, false),
@@ -691,5 +718,10 @@ fn an_error_told_again_keeps_its_kind() {
         }
         assert_eq!(again.to_string(), error.to_string());
     }
-    assert_eq!(Error::Unsupported("no".into()).within("the merge").to_string(), "the merge: no");
+    assert_eq!(
+        Error::Unsupported("no".into())
+            .within("the merge")
+            .to_string(),
+        "the merge: no"
+    );
 }

@@ -245,7 +245,9 @@ final class SeforimLibrary {
   /// [SearchEndedError]; rows being read are read to their end first, and a
   /// search or rows asked for meanwhile wait for it.
   Future<void> closeUserIndex() async {
-    await _userIndexClosed();
+    while (_userClosing != null) {
+      await _userClosing!.future;
+    }
     final closing = _userClosing = Completer<void>();
     try {
       await _endSearches('the user index was closed');
@@ -261,15 +263,10 @@ final class SeforimLibrary {
   }
 
   /// Set while [closeUserIndex] runs: nothing starts then, since its user
-  /// lines would be hits without texts.
+  /// lines would be hits without texts. Waited for where the work starts, with
+  /// no other await between the last look and the start (a close asked for in
+  /// between would not see the work, nor the work the close).
   Completer<void>? _userClosing;
-
-  /// Waits while the user index is being closed.
-  Future<void> _userIndexClosed() async {
-    for (var closing = _userClosing; closing != null; closing = _userClosing) {
-      await closing.future;
-    }
-  }
 
   /// The open user index (null without one).
   UserIndex? get userIndex => _user;
@@ -491,7 +488,9 @@ final class SeforimLibrary {
 
   Future<void> _run(_SearchRun run, StreamController<ResultList> out, SearchOptions options, Grouping? grouping,
       int maxRows, SnippetMatchMode matchMode) async {
-    await _userIndexClosed();
+    while (_userClosing != null) {
+      await _userClosing!.future;
+    }
     _runs.add(run);
     try {
       if (_closed) throw SearchEndedError('the library is closed');
@@ -709,7 +708,9 @@ final class SeforimLibrary {
   /// search stopped before its end, and after [close].
   Future<List<SearchHit>> rows(ResultList list, int from, int count) async {
     if (from < 0 || count < 0) throw RangeError('rows from $from, count $count');
-    await _userIndexClosed();
+    while (_userClosing != null) {
+      await _userClosing!.future;
+    }
     if (_closed) throw SearchEndedError('the library is closed');
     final end = count < list.length - from ? from + count : list.length;
     if (from >= end) return const [];
@@ -1081,7 +1082,9 @@ final class SeforimLibrary {
   /// read and closes the library: no [ResultList] of it gives rows any more.
   Future<void> close() async {
     _closed = true;
-    await _userIndexClosed();
+    while (_userClosing != null) {
+      await _userClosing!.future;
+    }
     await _endSearches('the library is closed');
     if (_rowsRead case final reading?) await reading.future;
     _recent.clear();

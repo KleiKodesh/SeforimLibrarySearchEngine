@@ -28,7 +28,9 @@ use seforim_semantic::resolver::{
 };
 use seforim_semantic::CancellationToken;
 
-use crate::tokenizer::character_classifier::{fold_presentation_form, is_attached_mark, is_hebrew_letter, is_word_mark};
+use crate::tokenizer::character_classifier::{
+    fold_presentation_form, is_attached_mark, is_hebrew_letter, is_word_mark,
+};
 
 /// One `line_note` row of a book, as the host decoded it (`seforim_text::Note`).
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -93,7 +95,10 @@ pub fn window_passage(row: &str, notes: &[BookNote], window: u8) -> Result<Optio
     let row = carrier.carry(row);
     let notes: Vec<BookNote> = notes
         .iter()
-        .map(|n| BookNote { body: carrier.carry(&n.body), ..n.clone() })
+        .map(|n| BookNote {
+            body: carrier.carry(&n.body),
+            ..n.clone()
+        })
         .collect();
     let shown = line_windows(&row, &notes)?
         .into_iter()
@@ -154,7 +159,11 @@ impl Carrier {
     fn new(row: &str, notes: &[BookNote]) -> Self {
         let private = |c: &char| PRIVATE_USE.contains(&u32::from(*c));
         Self {
-            taken: row.chars().chain(notes.iter().flat_map(|n| n.body.chars())).filter(private).collect(),
+            taken: row
+                .chars()
+                .chain(notes.iter().flat_map(|n| n.body.chars()))
+                .filter(private)
+                .collect(),
             codes: HashMap::new(),
             texts: HashMap::new(),
             next_letter: LETTER_CODES,
@@ -189,7 +198,11 @@ impl Carrier {
             }
             let letter = shown.chars().next();
             let bare = shown.chars().nth(1).is_none();
-            out.push(if bare { c } else { self.code(shown, letter).unwrap_or(c) });
+            out.push(if bare {
+                c
+            } else {
+                self.code(shown, letter).unwrap_or(c)
+            });
             out.push_str(&marks);
         }
         loop {
@@ -214,7 +227,11 @@ impl Carrier {
             return Some(code);
         }
         let code = loop {
-            let next = if embedded.is_some_and(is_hebrew_letter) { self.next_letter.next() } else { self.next_other.next() };
+            let next = if embedded.is_some_and(is_hebrew_letter) {
+                self.next_letter.next()
+            } else {
+                self.next_other.next()
+            };
             let code = char::from_u32(next?)?;
             if !self.taken.contains(&code) {
                 break code;
@@ -227,7 +244,10 @@ impl Carrier {
 
     /// A carried window's text as shown, and as the recipe embeds it.
     fn unpack(&self, text: &str) -> (String, String) {
-        let (mut shown, mut embedded) = (String::with_capacity(text.len() * 2), String::with_capacity(text.len()));
+        let (mut shown, mut embedded) = (
+            String::with_capacity(text.len() * 2),
+            String::with_capacity(text.len()),
+        );
         for c in text.chars() {
             match self.texts.get(&c) {
                 Some((text, letter)) => {
@@ -241,7 +261,10 @@ impl Carrier {
             }
         }
         // a dropped mark between two spaces leaves one space
-        (shown, embedded.split_whitespace().collect::<Vec<_>>().join(" "))
+        (
+            shown,
+            embedded.split_whitespace().collect::<Vec<_>>().join(" "),
+        )
     }
 }
 
@@ -252,7 +275,8 @@ fn marked_letter(c: char) -> Option<String> {
     }
     let folded = fold_presentation_form(c)?;
     let mut chars = folded.chars();
-    (chars.next().is_some_and(is_hebrew_letter) && chars.all(is_attached_mark)).then(|| folded.to_string())
+    (chars.next().is_some_and(is_hebrew_letter) && chars.all(is_attached_mark))
+        .then(|| folded.to_string())
 }
 
 /// Where each set line is in the current book: `lines[i]` (a set line index) whose key in the

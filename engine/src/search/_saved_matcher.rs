@@ -11,8 +11,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::search::snippets::query_groups::PreparedTermParts;
-use crate::search::snippets::session::{LineSearch, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable};
-use crate::{Error, MatchMode, MatchedTerm, PreparedQueryGroups, Proximity, Result, SnippetWindowLocator};
+use crate::search::snippets::session::{
+    LineSearch, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable,
+};
+use crate::{
+    Error, MatchMode, MatchedTerm, PreparedQueryGroups, Proximity, Result, SnippetWindowLocator,
+};
 
 /// The format's version. Bump it on any change to the bytes or to what they
 /// mean (the locator's rules, how the tokenizer writes a term).
@@ -61,7 +65,9 @@ struct SavedNegative {
 
 /// FNV-1a: a changed byte is noticed (not a guard against a forged file).
 fn checksum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn unreadable(what: impl std::fmt::Display) -> Error {
@@ -124,7 +130,8 @@ impl SnippetSession {
             line: self.line.as_ref().map(|l| (l.term.clone(), l.parts)),
         };
         let mut out = vec![0u8; HEADER];
-        rmp_serde::encode::write(&mut out, &saved).map_err(|e| Error::Io(std::io::Error::other(e)))?;
+        rmp_serde::encode::write(&mut out, &saved)
+            .map_err(|e| Error::Io(std::io::Error::other(e)))?;
         let sum = checksum(&out[HEADER..]);
         out[..4].copy_from_slice(&MAGIC);
         out[4..8].copy_from_slice(&VERSION.to_le_bytes());
@@ -152,14 +159,19 @@ impl Highlighter {
         }
         let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
         if version != VERSION {
-            return Err(unreadable(format!("format {version}, this engine reads {VERSION}")));
+            return Err(unreadable(format!(
+                "format {version}, this engine reads {VERSION}"
+            )));
         }
         if checksum(&bytes[HEADER..]) != u64::from_le_bytes(bytes[8..HEADER].try_into().unwrap()) {
             return Err(unreadable("damaged (checksum)"));
         }
-        let saved: Saved = rmp_serde::from_slice(&bytes[HEADER..]).map_err(|e| unreadable(format!("damaged ({e})")))?;
+        let saved: Saved = rmp_serde::from_slice(&bytes[HEADER..])
+            .map_err(|e| unreadable(format!("damaged ({e})")))?;
         let prepared = |terms, group_count| {
-            PreparedQueryGroups::from_parts(terms, group_count).map(std::sync::Arc::new).ok_or_else(|| unreadable("damaged (terms)"))
+            PreparedQueryGroups::from_parts(terms, group_count)
+                .map(std::sync::Arc::new)
+                .ok_or_else(|| unreadable("damaged (terms)"))
         };
         let matchers = saved
             .matchers
@@ -192,8 +204,13 @@ impl Highlighter {
             .collect::<Result<Vec<_>>>()?;
         let line = match saved.line {
             Some((term, parts)) => {
-                let plan = crate::search::_regex::parse_line(&term).map_err(|e| unreadable(format!("line pattern: {e}")))?;
-                Some(LineSearch { plan: std::sync::Arc::new(plan), term, parts })
+                let plan = crate::search::_regex::parse_line(&term)
+                    .map_err(|e| unreadable(format!("line pattern: {e}")))?;
+                Some(LineSearch {
+                    plan: std::sync::Arc::new(plan),
+                    term,
+                    parts,
+                })
             }
             None => None,
         };

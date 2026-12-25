@@ -4,7 +4,12 @@
 use seforim_engine::semantic_lines::{window_passage, BookNote};
 
 fn note(char_pos: Option<i64>, has_marker: bool, body: &str) -> BookNote {
-    BookNote { line_index: 0, char_pos, has_marker, body: body.to_string() }
+    BookNote {
+        line_index: 0,
+        char_pos,
+        has_marker,
+        body: body.to_string(),
+    }
 }
 
 /// The recipe's own windows of the row.
@@ -46,12 +51,19 @@ fn passages(name: &str, row: &str, notes: &[BookNote]) -> Vec<String> {
         })
         .collect();
     let after = windows.last().map_or(0, |(w, _)| w + 1);
-    assert_eq!(window_passage(row, notes, after).unwrap(), None, "{name}: a window past the last");
+    assert_eq!(
+        window_passage(row, notes, after).unwrap(),
+        None,
+        "{name}: a window past the last"
+    );
     shown
 }
 
 fn words(from: usize, to: usize) -> String {
-    (from..to).map(|n| format!("מִלָּה{n}")).collect::<Vec<_>>().join(" ")
+    (from..to)
+        .map(|n| format!("מִלָּה{n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 const MARKER: &str = "<sup class=\"footnote-marker\">1</sup>";
@@ -68,21 +80,59 @@ fn a_passage_of_a_line_with_footnotes_is_the_embedded_window() {
     let cases = [
         ("no notes", plain.clone(), vec![]),
         ("start", plain.clone(), vec![note(Some(0), false, &body)]),
-        ("middle", plain.clone(), vec![note(Some(units(&before)), false, &body)]),
-        ("end", plain.clone(), vec![note(Some(units(&plain)), false, &body)]),
+        (
+            "middle",
+            plain.clone(),
+            vec![note(Some(units(&before)), false, &body)],
+        ),
+        (
+            "end",
+            plain.clone(),
+            vec![note(Some(units(&plain)), false, &body)],
+        ),
         ("no place", plain.clone(), vec![note(None, false, &body)]),
-        ("start, marker", format!("{MARKER}{plain}"), vec![note(None, true, &body)]),
-        ("middle, marker", marked.clone(), vec![note(None, true, &body)]),
-        ("middle, marker and place", marked.clone(), vec![note(Some(units(&before) + 1), true, &body)]),
-        ("end, marker", format!("{plain}{MARKER}"), vec![note(None, true, &body)]),
-        ("two", marked, vec![note(Some(units(&before) + 1), true, &body), note(None, false, "סוֹף דָּבָר")]),
+        (
+            "start, marker",
+            format!("{MARKER}{plain}"),
+            vec![note(None, true, &body)],
+        ),
+        (
+            "middle, marker",
+            marked.clone(),
+            vec![note(None, true, &body)],
+        ),
+        (
+            "middle, marker and place",
+            marked.clone(),
+            vec![note(Some(units(&before) + 1), true, &body)],
+        ),
+        (
+            "end, marker",
+            format!("{plain}{MARKER}"),
+            vec![note(None, true, &body)],
+        ),
+        (
+            "two",
+            marked,
+            vec![
+                note(Some(units(&before) + 1), true, &body),
+                note(None, false, "סוֹף דָּבָר"),
+            ],
+        ),
     ];
     for (name, row, notes) in &cases {
         let shown = passages(name, row, notes);
         assert!(shown.len() > 3, "{name}: {} windows", shown.len());
         let all = shown.join(" ");
-        assert!(shown.iter().all(|s| s.contains("מִלָּה")), "{name}: points lost");
-        assert_eq!(all.contains("הֶעָרָה"), !notes.is_empty(), "{name}: the note's text");
+        assert!(
+            shown.iter().all(|s| s.contains("מִלָּה")),
+            "{name}: points lost"
+        );
+        assert_eq!(
+            all.contains("הֶעָרָה"),
+            !notes.is_empty(),
+            "{name}: the note's text"
+        );
     }
 }
 
@@ -107,7 +157,10 @@ fn a_passage_is_cut_after_the_recipes_own_normalisation() {
 #[test]
 fn a_hanging_letter_stays_in_its_word_with_its_points() {
     let row = "וַיַּעֲמֹד שָׁם מְ<sup>נַ</sup>שֶּׁה לְבַדּוֹ בַּמָּקוֹם הַהוּא";
-    assert_eq!(passages("hanging", row, &[]), ["וַיַּעֲמֹד שָׁם מְנַשֶּׁה לְבַדּוֹ בַּמָּקוֹם הַהוּא"]);
+    assert_eq!(
+        passages("hanging", row, &[]),
+        ["וַיַּעֲמֹד שָׁם מְנַשֶּׁה לְבַדּוֹ בַּמָּקוֹם הַהוּא"]
+    );
     let row = "וַיַּעֲמֹד דָּבָר<sup class=\"footnote-marker\">א</sup>טוֹב בַּמָּקוֹם הַהוּא";
     assert_eq!(passages("marker", row, &[]), ["וַיַּעֲמֹד דָּבָר א טוֹב בַּמָּקוֹם הַהוּא"]);
 }
@@ -117,9 +170,19 @@ fn a_hanging_letter_stays_in_its_word_with_its_points() {
 #[test]
 fn long_and_short_lines() {
     assert!(passages("very long", &words(0, 12_000), &[]).len() > 100);
-    let word: String = (0..1500).map(|n| format!("{}\u{05B0}", ['ב', 'ג', 'ד', 'ט', 'ל', 'מ', 'ר', 'ש', 'ת'][n * n / 7 % 9])).collect();
+    let word: String = (0..1500)
+        .map(|n| {
+            format!(
+                "{}\u{05B0}",
+                ['ב', 'ג', 'ד', 'ט', 'ל', 'מ', 'ר', 'ש', 'ת'][n * n / 7 % 9]
+            )
+        })
+        .collect();
     assert!(passages("one word", &word, &[]).len() > 2);
-    assert_eq!(passages("one window", "  שׁוּרָה  אַחַת בִּלְבַד בַּסֵּפֶר ", &[]), ["שׁוּרָה אַחַת בִּלְבַד בַּסֵּפֶר"]);
+    assert_eq!(
+        passages("one window", "  שׁוּרָה  אַחַת בִּלְבַד בַּסֵּפֶר ", &[]),
+        ["שׁוּרָה אַחַת בִּלְבַד בַּסֵּפֶר"]
+    );
     assert_eq!(passages("short, alone", "פֶּרֶק א", &[]), ["פֶּרֶק א"]);
     assert_eq!(window_passage("א", &[], 0).unwrap(), None);
     assert_eq!(window_passage("", &[], 0).unwrap(), None);

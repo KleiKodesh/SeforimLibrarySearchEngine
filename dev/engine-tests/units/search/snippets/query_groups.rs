@@ -33,7 +33,11 @@ fn empty() {
 #[test]
 fn typed_words_are_told_from_expansions() {
     let (a, b) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}");
-    let (prefixed, pointed, quoted) = (format!("\u{05D5}{a}"), format!("\u{05D0}\u{05B8}\u{05D1}"), format!("\u{05D0}\"\u{05D1}"));
+    let (prefixed, pointed, quoted) = (
+        format!("\u{05D5}{a}"),
+        format!("\u{05D0}\u{05B8}\u{05D1}"),
+        format!("\u{05D0}\"\u{05D1}"),
+    );
     let groups = [vec![a, &prefixed, &pointed, &quoted], vec![b], vec![b, "x"]];
     let p = PreparedQueryGroups::from_groups(&groups);
     assert!(!p.has_typed());
@@ -42,5 +46,9 @@ fn typed_words_are_told_from_expansions() {
     let typed: Vec<Option<usize>> = (0..p.term_count()).map(|o| p.typed_group(o)).collect();
     assert_eq!(typed, vec![Some(0), None, Some(0), Some(0), Some(1), None]);
     // no term equals a typed word: nothing to choose by
-    assert!(!PreparedQueryGroups::from_groups(&[vec![prefixed.as_str()]]).with_typed(&[vec![a]]).has_typed());
+    assert!(
+        !PreparedQueryGroups::from_groups(&[vec![prefixed.as_str()]])
+            .with_typed(&[vec![a]])
+            .has_typed()
+    );
 }

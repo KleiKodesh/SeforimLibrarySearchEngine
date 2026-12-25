@@ -1626,7 +1626,7 @@ impl MainWeights {
                     roots(m.slots[0], &mut r);
                     let r = TierRoots::new(&r);
                     let mut tiers: [Vec<MatchedTerm>; 4] = Default::default();
-                    for t in &m.terms[0] {
+                    for t in m.terms[0].iter() {
                         tiers[usize::from(r.tier(t))].push(t.clone());
                     }
                     w.tiers = Some(tiers);

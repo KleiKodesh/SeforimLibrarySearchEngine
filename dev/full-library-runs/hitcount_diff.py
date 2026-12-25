@@ -24,6 +24,8 @@ import otzaria_search_timing as O  # noqa: E402
 R = 1 << 52
 # rows per Otzaria call: otzaria_search_engine 7.6.2 refuses more ("at most 100000 is allowed")
 OTZ_PAGE = 100_000
+# the last hit it lists ("offset + limit ... at most 1000000 is allowed")
+OTZ_REACH = 1_000_000
 
 
 def ours_hits(d, ix, req):
@@ -96,6 +98,7 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
     rows = json.loads(Path(hc).read_text(encoding="utf-8"))["sets"]
     res = []
     bad = []
+    unlisted = []
     offset = None
     for st, rs in rows.items():
         qs = [l for l in (ROOT / f"dev/ftslib-parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
@@ -108,6 +111,11 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
             args, _ = O.translate(q, dist.strip())
             req = H.translate(H.reduce_paired(d, q), dist.strip())
             if args is None or req is None:
+                continue
+            if r["otz"] > OTZ_REACH:
+                print(f"== {key}: not compared line by line: Otzaria lists no hit past {OTZ_REACH}, it has {r['otz']}"
+                      f" (the counts: hitcount.py, ours {r['ours']})", flush=True)
+                unlisted.append(key)
                 continue
             # every hit, in pages of the most otzaria_search_engine 7.6.2 accepts per call
             segs = []
@@ -184,6 +192,7 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
                             unmapped=miss, ours_only=oo, otz_only=zo,
                             ours_only_notes=sum(1 for x in oo if x in notes), otz_only_notes=sum(1 for x in zo if x in notes)))
     Path(outp).write_text(json.dumps(res), encoding="utf-8")
+    print("not compared line by line: " + (", ".join(unlisted) or "none"), flush=True)
     print("failures: " + (", ".join(bad) or "none"), flush=True)
     return 1 if bad else 0
 

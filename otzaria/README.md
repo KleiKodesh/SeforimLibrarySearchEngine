@@ -277,6 +277,10 @@ await lib.close();
 | cancel after the first page | keep listening until `complete`; the search never waits for the host |
 | `open(source:)` | also `opener:`, the function given to `buildOrUpdateIndex` (identical-text grouping reads through it on other isolates) |
 | `lib.worker.releaseMemory()` | `lib.releaseMemory()` (drops the held searches too) |
+| `worker.firstValues('position', ids)`, then `positionRanges` | `SearchOptions.lineRanges`: `(bookId, firstLineIndex, lastLineIndex)`, a single line `(bookId, line, line)`; no position needed |
+| a session's `groupTerms()` | `list.wordTerms` (a list per word, on the last list) |
+| a session's `locateBatch(texts)` | `lib.marks(list, texts)`, the marks as in `rows`; every occurrence: the list of `search(..., matchMode: SnippetMatchMode.allMatches)` |
+| `lib.worker.reloadIfChanged()`, `lib.worker.info()` | `lib.reloadIfChanged()` (the book titles are read again too), `lib.info()` |
 
 A `Snippet` mark's `termId` has no meaning on a row (rows of one list may be located by
 different term tables): use `start` and `length`.

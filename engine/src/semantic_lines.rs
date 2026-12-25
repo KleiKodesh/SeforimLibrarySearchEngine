@@ -27,7 +27,12 @@ use seforim_semantic::resolver::{
     SelectedSlot, SlotRef, VectorHit,
 };
 use seforim_semantic::CancellationToken;
+use tantivy::columnar::Column;
+use tantivy::schema::Field;
+use tantivy::DocId;
 
+use crate::index::lines::fast_u64;
+use crate::search::searcher::BookDocs;
 use crate::tokenizer::character_classifier::{
     fold_presentation_form, is_attached_mark, is_hebrew_letter, is_word_mark,
 };
@@ -407,6 +412,209 @@ impl CandidateResolver for Relocating {
         // (the inner resolver's order)
         let mut seen = HashSet::new();
         lines.retain(|line| seen.insert((line.file_path.clone(), line.line_id)));
+        Ok(lines)
+    }
+
+    fn unreached(
+        &self,
+        filters: Option<&SearchFilters>,
+        set_generation: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<SlotRef>, ResolveError> {
+        self.inner.unreached(filters, set_generation, cancel)
+    }
+}
+
+/// Where the host's library index describes its lines, read in one view of it: the columns the
+/// full-text side of a combined search reads of its lines, for the semantic side's.
+pub(crate) struct LibraryLines {
+    pub(crate) searcher: tantivy::Searcher,
+    /// Each book's doc range, by segment of `searcher`.
+    pub(crate) books: Vec<Arc<BookDocs>>,
+    pub(crate) book_id: Field,
+    /// The index's sort: every segment is in its order.
+    pub(crate) position: Field,
+    /// The host's line index column; None: a line's position less its book's first.
+    pub(crate) line_index: Option<Field>,
+    pub(crate) section: Option<Field>,
+    pub(crate) line_hash: Option<Field>,
+    /// Changes with the view.
+    pub(crate) stamp: u64,
+}
+
+impl LibraryLines {
+    /// Each `(book, line)`'s section and text hash; 0 for a line (or a column) the index has not.
+    /// Work: per line a binary search in each segment holding its book (a line index column: the
+    /// docs of its book are read).
+    fn describe(
+        &self,
+        places: &[(u64, u64)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<(u64, u64)>, ResolveError> {
+        let index_error = |e: tantivy::TantivyError| ResolveError::Index {
+            reason: e.to_string(),
+        };
+        let segments = self.searcher.segment_readers();
+        let columns = |field: Field| {
+            segments
+                .iter()
+                .map(|s| fast_u64(s, field))
+                .collect::<tantivy::Result<Vec<_>>>()
+                .map_err(index_error)
+        };
+        let book_ids = columns(self.book_id)?;
+        let positions = columns(self.position)?;
+        let line_indexes = self.line_index.map(columns).transpose()?;
+        let sections = self.section.map(columns).transpose()?;
+        let hashes = self.line_hash.map(columns).transpose()?;
+        let holds = |ord: usize, doc: DocId, book: u64| {
+            !segments[ord].is_deleted(doc) && book_ids[ord].first(doc) == Some(book)
+        };
+        let read = |ord: usize, doc: DocId| {
+            let value = |columns: &Option<Vec<Column<u64>>>| {
+                columns
+                    .as_ref()
+                    .and_then(|c| c[ord].first(doc))
+                    .unwrap_or(0)
+            };
+            (value(&sections), value(&hashes))
+        };
+
+        let mut by_book: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, &(book, _)) in places.iter().enumerate() {
+            by_book.entry(book).or_default().push(i);
+        }
+        let mut out = vec![(0, 0); places.len()];
+        for (book, wanted) in by_book {
+            if cancel.is_cancelled() {
+                return Err(ResolveError::Cancelled);
+            }
+            let spans: Vec<(usize, DocId, DocId)> = self
+                .books
+                .iter()
+                .enumerate()
+                .filter_map(|(ord, books)| books.get(&book).map(|&(a, b)| (ord, a, b)))
+                .collect();
+            if let Some(line_indexes) = &line_indexes {
+                let mut at: HashMap<u64, Vec<usize>> = HashMap::new();
+                for i in wanted {
+                    at.entry(places[i].1).or_default().push(i);
+                }
+                for (ord, first, last) in spans {
+                    for doc in (first..=last).filter(|&d| holds(ord, d, book)) {
+                        let line = line_indexes[ord].first(doc);
+                        if let Some(asked) = line.and_then(|l| at.get(&l)) {
+                            for &i in asked {
+                                out[i] = read(ord, doc);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let start = spans
+                .iter()
+                .filter_map(|&(ord, first, last)| {
+                    let doc = (first..=last).find(|&d| holds(ord, d, book))?;
+                    positions[ord].first(doc)
+                })
+                .min();
+            let Some(start) = start else { continue };
+            for i in wanted {
+                let position = start.saturating_add(places[i].1);
+                let doc = spans.iter().find_map(|&(ord, first, last)| {
+                    let at = |doc: DocId| positions[ord].first(doc).unwrap_or(0);
+                    let (mut lo, mut hi) = (first, last + 1);
+                    while lo < hi {
+                        let mid = lo + (hi - lo) / 2;
+                        if at(mid) < position {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    // (an updated book's new lines may stand at another book's old positions)
+                    (lo..=last)
+                        .take_while(|&d| at(d) == position)
+                        .find(|&d| holds(ord, d, book))
+                        .map(|d| (ord, d))
+                });
+                if let Some((ord, doc)) = doc {
+                    out[i] = read(ord, doc);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The vector set's lines with the section and the identical-text hash the host's library index
+/// gives them, as the full-text side reads them of its own lines, so that both sides' lines
+/// group, and take the ranking's section bonus and duplicate penalty, alike (the key file names
+/// no section, and keys a text by its first window).
+pub(crate) struct Described {
+    inner: Arc<dyn CandidateResolver>,
+    library: Arc<LibraryLines>,
+    generation: u64,
+}
+
+impl Described {
+    /// Over `inner`, whose lines are where `library` has them.
+    pub(crate) fn new(inner: Arc<dyn CandidateResolver>, library: Arc<LibraryLines>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let columns = [library.line_index, library.section, library.line_hash];
+        ("described", library.stamp, columns).hash(&mut hasher);
+        Self {
+            generation: (inner.generation() ^ hasher.finish()) & !(1 << 63),
+            inner,
+            library,
+        }
+    }
+}
+
+impl CandidateResolver for Described {
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn selected_slots(
+        &self,
+        filters: Option<&SearchFilters>,
+        set_generation: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Vec<SelectedSlot>>, ResolveError> {
+        self.inner.selected_slots(filters, set_generation, cancel)
+    }
+
+    fn admissible_books(
+        &self,
+        filters: Option<&SearchFilters>,
+    ) -> Result<Option<BookSet>, ResolveError> {
+        self.inner.admissible_books(filters)
+    }
+
+    fn resolve(
+        &self,
+        hits: &[VectorHit],
+        filters: Option<&SearchFilters>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ResolvedLine>, ResolveError> {
+        let mut lines = self.inner.resolve(hits, filters, cancel)?;
+        // (a line whose path names no book is of none: book ids are within 32 bits)
+        let places: Vec<(u64, u64)> = lines
+            .iter()
+            .map(|l| (book_id_of(&l.file_path).unwrap_or(u64::MAX), l.segment))
+            .collect();
+        let found = self.library.describe(&places, cancel)?;
+        for (line, (section, hash)) in lines.iter_mut().zip(found) {
+            if self.library.section.is_some() {
+                line.section_id = section;
+            }
+            if self.library.line_hash.is_some() {
+                line.line_hash = hash;
+            }
+        }
         Ok(lines)
     }
 

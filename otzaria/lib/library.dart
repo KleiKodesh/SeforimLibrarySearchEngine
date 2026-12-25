@@ -235,7 +235,13 @@ final class SeforimLibrary {
 
   /// Book titles by id (virtual notes books included), cached until the index
   /// changes ([reload]).
-  Future<Map<int, String>> bookTitles() async => _titles ??= await source.bookTitles();
+  Future<Map<int, String>> bookTitles() async {
+    if (_titles case final titles?) return titles;
+    final reloads = _reloads;
+    final titles = await source.bookTitles();
+    if (reloads == _reloads) _titles = titles; // else read before the change, maybe
+    return titles;
+  }
 
   // -- user documents (issue #44) --
 
@@ -672,7 +678,11 @@ final class SeforimLibrary {
         held.setCounts(await s.counts());
         final info = await s.info();
         held.truncated = info.truncated;
-        held.terms = {for (final g in await s.groupTerms()) ...g, ...await s.takeNewTerms()}.toList();
+        final terms = <String, String>{};
+        String once(String t) => terms[t] ??= t;
+        held.wordTerms = [for (final g in await s.groupTerms()) List.unmodifiable(g.map(once))];
+        (await s.takeNewTerms()).forEach(once);
+        held.terms = terms.keys.toList();
         final matcher = await _savedMatcher(s);
         search.check();
         held.lines.seal();
@@ -776,7 +786,7 @@ final class SeforimLibrary {
     await Future.wait([for (final r in runs) r.finished]);
   }
 
-  /// Set while [rows] reads; completes when no read is left.
+  /// Set while [rows] or [marks] reads; completes when no read is left.
   Completer<void>? _rowsRead;
   var _rowReads = 0;
 
@@ -788,16 +798,35 @@ final class SeforimLibrary {
   /// search stopped before its end, and after [close].
   Future<List<SearchHit>> rows(ResultList list, int from, int count) async {
     if (from < 0 || count < 0) throw RangeError('rows from $from, count $count');
+    final end = count < list.length - from ? from + count : list.length;
+    return _reading(() async => from >= end ? const [] : await _readRows(list, from, end));
+  }
+
+  /// The marks of [list]'s search in [texts] the host shows itself (the lines
+  /// on the screen of an opened book), as [rows] marks them: a [Snippet] per
+  /// text ([Snippet.marks]: UTF-16 offsets into it), null for one that does
+  /// not match. Every occurrence: a list of [search] with
+  /// [SnippetMatchMode.allMatches] (the same request again runs no search).
+  /// [next]: per text, its next line's, for a hit over two lines (offsets then
+  /// into the line, "\n" and the next line). Library lines on an index of
+  /// lines of parts: as [withNotes] gives them. Throws as [rows] does.
+  Future<List<Snippet?>> marks(ResultList list, List<String> texts, {List<String?>? next}) async {
+    if (next != null && next.length != texts.length) throw ArgumentError.value(next.length, 'next', 'not one per text');
+    return _reading(() async => texts.isEmpty
+        ? const []
+        : await _locate(list._held, list._show, texts, next ?? List<String?>.filled(texts.length, null)));
+  }
+
+  /// Runs [read] so that [closeUserIndex] and [close] wait for its end.
+  Future<T> _reading<T>(Future<T> Function() read) async {
     while (_userClosing != null) {
       await _userClosing!.future;
     }
     if (_closed) throw SearchEndedError('the library is closed');
-    final end = count < list.length - from ? from + count : list.length;
-    if (from >= end) return const [];
     _rowReads++;
     final reading = _rowsRead ??= Completer<void>();
     try {
-      return await _readRows(list, from, end);
+      return await read();
     } finally {
       if (--_rowReads == 0) {
         _rowsRead = null;
@@ -1089,9 +1118,35 @@ final class SeforimLibrary {
   /// Picks up an index changed by [buildOrUpdateIndex] (the book titles are
   /// read again: a per-book update may add, drop or rename books).
   Future<void> reload() async {
-    await worker.reload();
+    try {
+      await worker.reload();
+    } finally {
+      _reloaded(); // (an error may come after the library's own reload, from the user index's)
+    }
+  }
+
+  /// [reload] only when the index or the attached user index changed since it
+  /// was opened or loaded (another process or window committed); true when it
+  /// did. Cheap: call it before a search, throttled. Running searches and the
+  /// lists held go on as they are; the next search reads the new index.
+  Future<bool> reloadIfChanged() async {
+    var changed = true; // on an error too: the library may be reloaded, the user index not
+    try {
+      return changed = await worker.reloadIfChanged();
+    } finally {
+      if (changed) _reloaded();
+    }
+  }
+
+  var _reloads = 0;
+  void _reloaded() {
+    _reloads++;
     _titles = null;
   }
+
+  /// What the library's index is now ([IndexInfo]: its lines, options and the
+  /// payload of its last commit; not the user index's, see [documents]).
+  Future<IndexInfo> info() => worker.info();
 
   // -- semantic and combined search (on the worker) --
 

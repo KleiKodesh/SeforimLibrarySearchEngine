@@ -169,7 +169,9 @@ void main() {
         at[book] = line + 1;
         if (book == 1) continue;
         where[(book, line)] = text;
-        w.add(LineDocument(lineId: 1000 + n, position: 1000 + n, bookId: book, text: text));
+        // two sections a book: its even lines and its odd ones
+        w.add(LineDocument(
+            lineId: 1000 + n, position: 1000 + n, bookId: book, text: text, scopeKey: 1 + book * 2 + line % 2));
         n++;
       }
       w.commit();
@@ -186,7 +188,10 @@ void main() {
 
       final r = index.hybridSearch(request(), vectors: engine);
       expect(r.semanticAvailable, isTrue);
+      expect(r.semanticSkipped, isFalse);
       expect(r.mode, HybridMode.hybrid);
+      final wordsOnly = index.hybridSearch(request(mode: HybridMode.lexical), vectors: engine);
+      expect((wordsOnly.semanticAvailable, wordsOnly.semanticSkipped), (false, true));
       expect((r.hits[0].bookId, r.hits[0].lineIndex, r.hits[0].source), (2, 0, HybridSource.both));
       expect(r.hits[0].lineId, isNotNull);
       expect(r.fullTextTotal, greaterThanOrEqualTo(1));
@@ -201,19 +206,21 @@ void main() {
           request(mode: HybridMode.semantic, votes: [HybridVote(where[(3, 150)]!, relevant: true)]), vectors: engine);
       expect((voted.hits[0].bookId, voted.hits[0].lineIndex), (3, 150));
 
-      // Grouped semantic lines carry their own vector score and window.
+      // Semantic lines group by their section in the index, each with its own vector score and window.
       final grouped = index.hybridSearch(
           HybridSearchRequest(query: query, k: 20, mode: HybridMode.semantic, grouping: HybridGrouping.sameSection),
           vectors: engine);
       final members = [for (final h in grouped.hits) ...h.merged];
       expect(members, isNotEmpty);
+      expect(grouped.hits.every((h) => h.merged.every((m) => m.bookId == h.bookId && m.lineIndex % 2 == h.lineIndex % 2)),
+          isTrue);
       expect(members.every((m) => m.semanticScore != null && m.window != null), isTrue);
 
       final ordered = index.hybridSearch(request(order: HybridOrder.books, bookOrder: [3, 2]), vectors: engine);
       expect(ordered.hits[0].bookId, 3);
 
       final alone = index.hybridSearch(request());
-      expect(alone.semanticAvailable, isFalse);
+      expect((alone.semanticAvailable, alone.semanticSkipped), (false, false));
       expect(alone.mode, HybridMode.lexical);
       expect(alone.hits, isNotEmpty);
 

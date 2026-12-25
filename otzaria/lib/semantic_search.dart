@@ -944,8 +944,10 @@ class HybridSearchRequest {
   /// the library build and per-book updates write them).
   final String? lineIndexColumn;
 
-  /// Optional number columns: the line's section (section bonus, same-section grouping) and a
-  /// hash of its text (duplicates, identical-text grouping).
+  /// Optional number columns, read for both sides' lines: the line's section (section bonus,
+  /// same-section grouping; none named: the index's own section, [LineDocument.scopeKey]) and a
+  /// hash of its text (duplicates, identical-text grouping; none named: the vector set's key,
+  /// under which lines of 5 to 19 letters do not group). 0 is never grouped.
   final String? sectionColumn, lineHashColumn;
 
   /// Optional stored text column: the line's text (phrase and rare-word bonuses).
@@ -1115,6 +1117,7 @@ class HybridSearchResult {
         groupCount = (j['group_count'] as num?)?.toInt(),
         mode = HybridMode.values.byName(j['mode'] as String),
         semanticAvailable = j['semantic_available'] as bool,
+        semanticSkipped = j['semantic_skipped'] as bool,
         fallbackReason = j['fallback_reason'] as String?,
         generation = (j['generation'] as num).toInt(),
         fullTextTotal = (j['fulltext_total'] as num).toInt(),
@@ -1135,7 +1138,14 @@ class HybridSearchResult {
 
   /// The mode that ran: lexical when the semantic side could not serve a hybrid search.
   final HybridMode mode;
+
+  /// False when the semantic side did not serve the search: it could not ([fallbackReason] says
+  /// why), or was not asked ([semanticSkipped]).
   final bool semanticAvailable;
+
+  /// The semantic side was not asked, so nothing is wrong with it: a full-text-only search, or
+  /// one whose query (a quoted phrase, by default) gives that side no weight.
+  final bool semanticSkipped;
   final String? fallbackReason;
   final int generation;
 

@@ -1050,7 +1050,8 @@ class SearchOptions {
   /// in its book (a library book: seforim.db's `lineIndex`; a user document:
   /// its line). The engine turns them into catalog positions over the
   /// library and the attached user index before the search, so [maxHits]
-  /// and the pages count only lines in range. Combined with [books] and
+  /// and the pages count only lines in range. Single lines: a range each,
+  /// `(bookId, line, line)`. Combined with [books] and
   /// [positionRanges]; an empty list = no hits. Null = no line filter.
   List<(int, int, int)>? lineRanges;
 

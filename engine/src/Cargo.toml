@@ -1,6 +1,6 @@
 [package]
 name = "seforim-engine"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 rust-version = "1.92"
 description = "The search engine (with its Hebrew text layer, module `hebrew`): a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."

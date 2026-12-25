@@ -692,6 +692,145 @@ void main() {
     }
   });
 
+  // Catches: single lines that find their neighbours, or a user document's
+  // lines left out.
+  test('a search in single lines of a book, a user document included', () async {
+    final (lib, _) = await openWithUser();
+    try {
+      final (_, all) = await searchRows(lib, words());
+      final user = (await lib.documents()).firstWhere((d) => d.key.endsWith('a.txt')).bookId;
+      final wanted = {(2, 3), (2, 9), (5, 0), (user, 1)};
+      final (list, rows) =
+          await searchRows(lib, words()..lineRanges = [for (final (book, line) in wanted) (book, line, line)]);
+      expect({for (final h in rows) (h.bookId, h.lineIndex)}, wanted);
+      expect(rows.map((h) => h.lineId), [for (final h in all) if (wanted.contains((h.bookId, h.lineIndex))) h.lineId]);
+      expect(list.hitCount, wanted.length);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: the forms of one word given to another, a word without a match
+  // left out (the lists then no longer follow the words), forms of a list that
+  // are not those of its hits.
+  test('the forms each word matched, in the words\' order', () async {
+    final (lib, _) = await open();
+    try {
+      SearchOptions options() => SearchOptions(terms: ftsTerms('w* al*'));
+      final lists = await lib.search(options()).toList();
+      expect([for (final l in lists) if (!l.complete) ...l.wordTerms], isEmpty);
+      final list = lists.last;
+      expect([for (final g in list.wordTerms) g.toSet()], [
+        {'w1', 'w2', 'w3', 'w4'},
+        {'alpha'}
+      ]);
+      expect({for (final g in list.wordTerms) ...g}, list.terms.toSet());
+      // the held list of a repeated search has them too
+      expect((await lib.search(options()).last).wordTerms, list.wordTerms);
+      expect(lib.engineSearches, 1);
+      expect((await lib.search(SearchOptions(terms: ftsTerms('alpha | nowhere'))).last).wordTerms, [
+        ['alpha']
+      ]);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: marks other than the row's own, a text that does not match
+  // marked, a search run for them, and marks read from a closed library.
+  test('the marks of a search in given texts are those of its rows', () async {
+    final (lib, source) = await open();
+    try {
+      final (list, rows) = await searchRows(lib, words('"delta omega"'));
+      final reads = source.reads;
+      final lines = [for (final h in rows) h.text.split('\n')];
+      expect(lines.map((l) => l.length), everyElement(2));
+      final marks = await lib.marks(list, [for (final l in lines) l.first], next: [for (final l in lines) l.last]);
+      expect(marks.map(_snippet), rows.map((h) => _snippet(h.snippet)));
+
+      const text = 'alpha beta alpha', none = 'beta';
+      Future<List<Object?>> starts(SnippetMatchMode mode) async => [
+            for (final s in await lib.marks(await lib.search(words(), matchMode: mode).last, const [none, text]))
+              s?.marks.map((m) => (m.start, m.length)).toList()
+          ];
+      expect((await starts(SnippetMatchMode.bestWindow)).first, isNull);
+      expect(await starts(SnippetMatchMode.allMatches), [
+        null,
+        [(0, 5), (11, 5)]
+      ]);
+      expect(lib.engineSearches, 2);
+      expect(source.reads, reads, reason: 'the host gave the texts');
+      expect(await lib.marks(list, const []), isEmpty);
+      await expectLater(lib.marks(list, const [text], next: const []), throwsArgumentError);
+
+      // asked for before the close: answered; after it: refused
+      final asked = lib.marks(list, [lines.first.first], next: [lines.first.last]);
+      final closing = lib.close();
+      expect(_snippet((await asked).single), _snippet(rows.first.snippet));
+      await closing;
+      await expectLater(lib.marks(list, const [text]), throwsA(isA<SearchEndedError>()));
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: marks of a list that still runs, which wait for its end.
+  test('marks while the search runs', () async {
+    final (lib, source) = await open(large: true);
+    try {
+      final (first: first, joined: joined, release: release) = await joinHeld(lib, source);
+      expect((await lib.marks(joined.current, const ['w1 alpha', 'w2 alpha'])).map((s) => s != null), [true, false]);
+      release();
+      await Future.wait([first.cancel(), joined.cancel()]);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: another program's commit not seen, a reload without one, titles
+  // of before the change, and a held list given for the changed index.
+  test('info, and a reload only when another program changed the index', () async {
+    final idx = '${tmp.path}/changed-idx';
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(small), idx, nativePath: native).toList();
+    final source = _Titles(SeforimDb.open(small));
+    final lib = await SeforimLibrary.open(idx,
+        source: source, opener: SeforimDb.opener(small), closeSource: true, nativePath: native);
+    try {
+      final before = await lib.search(words()).last;
+      final info = await lib.info();
+      expect((info.numLines, info.textParts), (before.hitCount, false));
+      expect(info.payload, isNotNull);
+      expect(await lib.reloadIfChanged(), isFalse);
+      expect(source.titleReads, 1);
+
+      final other = SeforimIndex.open(idx);
+      final writer = other.openWriter()..deleteBook(3);
+      writer
+        ..commit(info.payload)
+        ..close();
+      other.close();
+      expect(await lib.reloadIfChanged(), isTrue);
+      expect(await lib.reloadIfChanged(), isFalse);
+      final after = await lib.search(words()).last;
+      expect(after.hitCount, before.hitCount - before.counts!.byBook[3]!);
+      expect((await lib.info()).numLines, after.hitCount);
+      await lib.bookTitles();
+      expect(source.titleReads, 2);
+      // the list of before still gives its rows
+      expect((await lib.rows(before, 0, 5)).map((h) => h.snippet), everyElement(isNotNull));
+
+      // a change while the titles are read: they are read again
+      await lib.reload();
+      source.onTitles = lib.reload;
+      await lib.bookTitles();
+      source.onTitles = null;
+      await lib.bookTitles();
+      expect(source.titleReads, 4);
+    } finally {
+      await lib.close();
+    }
+  });
+
   group('identical text', () {
     late String db, idx;
     late List<String> texts;
@@ -830,6 +969,20 @@ void main() {
 
 /// Opens [path] and tells [events] of each open and close.
 SeforimDataSourceOpener _noted(String path, SendPort events) => () => _NotedSource(SeforimDb.open(path), events);
+
+/// Counts the reads of the book titles; [onTitles] runs during one.
+class _Titles extends RecordingSource {
+  _Titles(super.inner);
+  var titleReads = 0;
+  Future<void> Function()? onTitles;
+  @override
+  Future<Map<int, String>> bookTitles() async {
+    titleReads++;
+    final titles = await inner.bookTitles();
+    await onTitles?.call();
+    return titles;
+  }
+}
 
 class _NotedSource extends RecordingSource {
   _NotedSource(super.inner, this.events) {

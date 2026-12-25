@@ -1262,7 +1262,9 @@ pub unsafe extern "C" fn se_sss_update_free(update: *mut SssUpdate) {
 /// "grouping", "profile", "ranking", "votes"}, "columns"?: {"line_index"?, "section"?, "line_hash"?,
 /// "text"?}, "lexical_pool"?, "order"?, "book_order"?}` → a `HybridSearchResult` (wire format:
 /// JSON or MessagePack). A line's index in its book is its position less its book's first
-/// position unless `columns.line_index` names a u64 column. The list stops at 10,000 lines
+/// position unless `columns.line_index` names a u64 column; its section is the index's scope
+/// role unless `columns.section` names one. `semantic_available` false: the semantic side could
+/// not serve it (`fallback_reason`) or was not asked (`semantic_skipped`). The list stops at 10,000 lines
 /// (`truncated` when it was longer; `has_more` is false at the cap), except a full-text-only
 /// search (`mode: lexical`) in books order with no grouping: the regular search in that order,
 /// no cap, no scores (`HybridSearchRequest::plain_route`). Null on error
@@ -2033,10 +2035,9 @@ fn model_check(r: ModelCheckIn, cancel: &CancellationToken) -> Result<ModelCheck
         Some(name) => r.model_dir.join(name),
         None => model_graph(&r.model_dir)?,
     };
-    let checksum = validate_model(&graph)
-        .map_err(|e| engine_error(e.into()))?
-        .checksum()
-        .to_string();
+    // (validated once, every file of it read: the load below takes it as it is)
+    let validated = validate_model(&graph).map_err(|e| engine_error(e.into()))?;
+    let checksum = validated.checksum().to_string();
     let package = family
         .query_packages
         .iter()
@@ -2068,7 +2069,7 @@ fn model_check(r: ModelCheckIn, cancel: &CancellationToken) -> Result<ModelCheck
         return Err(Error::Cancelled.into());
     }
     let started = std::time::Instant::now();
-    runtime.load().map_err(|e| engine_error(e.into()))?;
+    runtime.load_validated(validated).map_err(|e| engine_error(e.into()))?;
     let load_ms = started.elapsed().as_millis() as u64;
     if runtime.tokenizer_checksum() != Some(family.tokenizer_checksum.as_str()) {
         return Err(Error::Invalid(format!(
@@ -2604,7 +2605,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 97; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 98; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]

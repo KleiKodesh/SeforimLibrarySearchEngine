@@ -1324,7 +1324,7 @@ way: every query, collector and statistic sees one index with more segments.
   (`LineIndex::request_of`), so the ranges become `position_ranges` (ANDed
   with any given) and `books` (ANDed too): `max_hits`, paging and the counts
   hold only lines in range. A book with no live line, or an empty list, gives
-  no hits.
+  no hits. A list of lines is a range each (`(book, line, line)`).
 - **Skip held positions** (FtsLib's `skipPositions`, C ABI 40):
   `skip_positions` (base64 bitmap, bit `p & 7` of byte `p >> 3` = position
   `p`, 0-based; C# `SkipPositions` byte[], Dart `skipPositions` Uint8List): a
@@ -2481,7 +2481,8 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
 - **Following another process:** `se_index_changed` (cheap: compares `meta.json`'s
   segments and delete stamps with the snapshot, peers included) and
   `se_index_reload_if_changed` (reloads only then; 1 / 0 / -1). C# `Changed` /
-  `ReloadIfChanged()`, Dart `changed` / `reloadIfChanged()`; the same for the
+  `ReloadIfChanged()`, Dart `changed` / `reloadIfChanged()` (`SeforimLibrary.reloadIfChanged()`
+  also reads the book titles again; `SeforimLibrary.info()`); the same for the
   documents index (`se_docs_changed` / `se_docs_reload_if_changed`). Call it before a
   search, throttled.
 - **Builders wait for each other:** the Dart builder (`buildIndexFromDb`, `SeforimIndexBuilder.ensure` /
@@ -3175,7 +3176,7 @@ the old package. Results are byte-identical to the old engine's (golden tests be
   and `generateIndexSmartHighlightPattern` (an opened book painted with exactly the index
   terms the search matched). The old engine scanned its own dictionary for each word's
   terms; here the terms come from this engine's search, which hands its walks' matched
-  terms back per query word (Dart `SearchSession.groupTerms`, C# `SearchSession.GetGroupTerms`, C ABI `se_search_group_terms`:
+  terms back per query word (Dart `ResultList.wordTerms`, `SearchSession.groupTerms`, C# `SearchSession.GetGroupTerms`, C ABI `se_search_group_terms`:
   the `MatchedTermsSink` sets, aligned with the request's groups), and the pattern is
   built from them by Otzaria's own code (`build_display_highlight_from_terms`,
   `smart_query::display_pattern`). The host gives: advanced = each word's group terms;
@@ -3492,10 +3493,15 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    same copies; without a set, its text's letters (FNV-1a over letters only, 0 under 12 letters, as Otzaria's
    line hash). Where this differs from Otzaria 7.6.2: Otzaria keys every line (both sides) by its letters; here
    with a set both sides use the first window's key, which for a short line embedded with its neighbours'
-   context is not its letters (Otzaria gives lines under 12 letters no key; whether every short line here is
-   under 12 letters is not checked). Sections are
-   0 for the semantic side's lines (the key file holds none) unless the host names `columns.section` (then
-   the full-text lines' only). A full-text line of a book in `foundational_books` (ABI 92; the host's
+   context is not its letters: identical lines of 12 letters or more and under 20 characters, which 7.6.2 groups,
+   stay apart here unless the host names `columns.line_hash`, read for both sides' lines. A line's section is
+   the index's scope role (`LineDoc::scope_key`, the section of a same-section search) unless the host names
+   `columns.section`, for both sides' lines: the key file holds no section, so the set's resolver is wrapped
+   (`semantic_lines::Described`) and each line it gives is looked up in the library index by its book and line
+   (`LibraryLines::describe`: its position by binary search in the segments holding its book; with
+   `columns.line_index`, over the book's docs). Read only when the ranking has a section bonus / duplicate
+   penalty (the Best preset) or the grouping needs it. A section or a hash of 0 is unknown and never groups;
+   the attached indexes' lines have none. A full-text line of a book in `foundational_books` (ABI 92; the host's
    foundational books, Otzaria's `/base` facet) carries `/base`, so the ranking's foundational bonus (0.002 in
    `plain_fusion`) is added to it, as Otzaria 7.6.2 adds it to a line of a `/base` book; other lines carry no
    facet. The semantic side's lines of those books carry `/base` too (ABI 95: the books go to
@@ -3504,7 +3510,7 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    not run and no line carries the facet (an Otzaria feature, off unless the host names the books).
    `relocate_lines` (ABI 95, an option, off by default; sessions only): the vector set's lines are moved to where
    they are in the host's library now, before fusion, for a library at another version than its set, through
-   SeforimSemanticSearch's resolver hook (`hybrid_search_with_resolver`). Rarely needed: a library update always
+   SeforimSemanticSearch's resolver hook (`hybrid_search_pooled`). Rarely needed: a library update always
    comes together with its set's update (one atomic update), and a library updated without its set is a wrong
    update; it exists because Otzaria asked for it. The engine never turns semantic search off when the versions
    differ (`se_sss_library_version` reports the set's); the host decides, and sets the option while they differ.
@@ -3517,8 +3523,17 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    on, a full-text line's identical-text key is its text's letters (the set's keys name the set's lines). Outside
    fusion (`se_sss_search`, nearest) the host maps a page's lines itself with `se_sss_relocate`.
 3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
-   `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
-   coordinator ranks the lexical lines alone, with `fallback_reason`.
+   `seforim_semantic::Engine::hybrid_search_pooled` (not re-implemented here). Without a vector set the same
+   coordinator ranks the lexical lines alone, with `fallback_reason`. `semantic_available` false with
+   `semantic_skipped` true: the semantic side was not asked (lexical mode, no library line to search, or a
+   query, a quoted phrase by default, that gives it no weight), so nothing is wrong with it.
+   The semantic side's half is kept across a search's windows (`SemanticHalf`, one `SemanticPool`): the first
+   scan of the set reaches the first window, the next one 8 windows (`SCAN_AHEAD`), so a session's pages up to
+   line 1,600 take two scans (query embedding, scan, line resolution) and all 10,000 lines three; each window
+   only fuses again. The first scan is not deeper because `total` counts every candidate scanned: the first
+   page keeps the `total`, order and time of a one-window search; after it `total` grows, as it always did with
+   the windows, in fewer and larger steps. Votes start over; `relocate_lines` scans window by window (a deeper
+   scan would ask the host for the rows of more books).
    `plain_fusion` (ABI 90; ABI 87 to 89's `otzaria_ranking`, still read) ranks as Otzaria 7.6.2 does when passed no ranking options: its default
    ranking (`SemanticRankingOptions::defaults()`: rank fusion `1 / (60 + rank)` from each side, no phrase /
    rare-word / section bonus or duplicate penalty, foundational bonus 0.002) and the full-text lines in its
@@ -4132,6 +4147,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 98: combined search result field `semantic_skipped` (with `semantic_available` false: the semantic side was not asked, so nothing is wrong with it; C# `SemanticSkipped`, Dart `semanticSkipped`); the semantic lines carry the library index's section and `columns.line_hash`, as the full-text ones; SeforimSemanticSearch b4a4aea
 - 97: a saved matcher: se_search_save_matcher (a finished search's matcher as bytes, with a format version of their own) and se_highlighter_open / _highlight / _take_new_terms / _close (the texts located with no index; C# `SearchSession.SaveMatcher` + `Highlighter`, Dart `SearchSession.saveMatcher` + `Highlighter`); error kind 8 (saved matcher unreadable); se_search_window_words (each hit's window and its words from one read of its positions; C# `GetWindowWords`, Dart `windowWords`); a packed snippet's header has an eighth value, window_term_count, and those term ids after the marks (C# `Snippet.WindowTerms`, Dart `Snippet.windowTerms`); among equally tight windows (in words) the one with the typed words in query order, then of typed words only, then the earliest; se_writer_merge_and_close and se_index_build_fm_sidecar take a cancel token as their last argument (null = none); se_sss_window_passages (the passage of a semantic hit's window: the notes placed and the line cut by the set's own recipe, points kept; C# `WindowPassages`, Dart `windowPassages`)
 - 96: se_writer_refresh removed (search before the commit; a host commits early instead) and the rules' `refresh` key with it (an unknown key now); C# `SeforimIndexWriter.Refresh` / `IndexRules.Refresh` and Dart `IndexWriter.refresh` / `IndexRules.refresh` / the async writer's `refresh` removed
 - 95: combined search `relocate_lines` + `need_books` + se_hybrid_session_add_book_rows (an option, off by default: the set's lines moved to the host library's current lines before fusion, for a library at another version than its set; C# `HybridSearchRequest.RelocateLines` + `HybridSession` `bookRows`, Dart `relocateLines` + `bookRows`); se_sss_relocate (a set's lines of one book in the current library, for results outside fusion; C# `SemanticEngine.Relocate`, Dart `SemanticEngine.relocate`); `foundational_books` also reach the semantic side (its lines of those books get the bonus) and `plain_fusion`'s foundational-books query takes 7.6.2's share 0.5 (runs only with `foundational_books`); SeforimSemanticSearch nprobe 256

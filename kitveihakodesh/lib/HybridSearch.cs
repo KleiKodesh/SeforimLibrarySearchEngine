@@ -58,9 +58,13 @@ namespace KitveiHakodesh.Search
         /// line's catalog position less its book's first position (the index's positions are dense per book
         /// in line order, as the library build and per-book updates write them).</summary>
         public string? LineIndexColumn { get; set; }
-        /// <summary>Optional number column: the line's section (section bonus, same-section grouping).</summary>
+        /// <summary>Optional number column, read for both sides' lines: the line's section (section bonus,
+        /// same-section grouping; 0 is never grouped). Null: the index's own section
+        /// (<see cref="LineDocument.ScopeKey"/>).</summary>
         public string? SectionColumn { get; set; }
-        /// <summary>Optional number column: a hash of the line's text (duplicates, identical-text grouping).</summary>
+        /// <summary>Optional number column, read for both sides' lines: a hash of the line's text (duplicates,
+        /// identical-text grouping; 0 is never grouped). Null: the vector set's key of the line, under which
+        /// lines of 5 to 19 letters do not group.</summary>
         public string? LineHashColumn { get; set; }
         /// <summary>Optional stored text column: the line's text (phrase and rare-word bonuses).</summary>
         public string? TextColumn { get; set; }
@@ -169,6 +173,7 @@ namespace KitveiHakodesh.Search
             GroupCount = j["group_count"] == null ? (long?)null : Sss.L(j["group_count"]);
             Mode = (j["mode"] as string) switch { "lexical" => HybridMode.Lexical, "semantic" => HybridMode.Semantic, _ => HybridMode.Hybrid };
             SemanticAvailable = (bool)j["semantic_available"]!;
+            SemanticSkipped = (bool)j["semantic_skipped"]!;
             FallbackReason = j["fallback_reason"] as string;
             Generation = Sss.L(j["generation"]);
             FullTextTotal = Sss.L(j["fulltext_total"]);
@@ -208,7 +213,12 @@ namespace KitveiHakodesh.Search
         public long? GroupCount { get; }
         /// <summary>The mode that ran: Lexical when the semantic side could not serve a hybrid search.</summary>
         public HybridMode Mode { get; }
+        /// <summary>False when the semantic side did not serve the search: it could not
+        /// (<see cref="FallbackReason"/> says why), or was not asked (<see cref="SemanticSkipped"/>).</summary>
         public bool SemanticAvailable { get; }
+        /// <summary>The semantic side was not asked, so nothing is wrong with it: a full-text-only search, or
+        /// one whose query (a quoted phrase, by default) gives that side no weight.</summary>
+        public bool SemanticSkipped { get; }
         public string? FallbackReason { get; }
         public long Generation { get; }
         /// <summary>The lines the full-text search matched: all of them when <see cref="FullTextTotalExact"/>

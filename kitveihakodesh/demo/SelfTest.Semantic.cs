@@ -201,6 +201,7 @@ namespace SeforimSearch.Demo
                 docs.Add(new KitveiHakodesh.Search.LineDocument
                 {
                     LineId = 1000 + docs.Count, Position = 1000 + docs.Count, BookId = book, Text = text,
+                    ScopeKey = 1 + book * 2 + line % 2, // two sections a book: its even lines and its odd ones
                 });
             }
             using (var index = KitveiHakodesh.Search.SeforimIndex.Create(dir, options))
@@ -240,13 +241,18 @@ namespace SeforimSearch.Demo
                     Query = query, K = 20, Mode = KitveiHakodesh.Search.HybridMode.Semantic,
                     Grouping = KitveiHakodesh.Search.HybridGrouping.SameSection,
                 };
-                var members = System.Linq.Enumerable.ToList(System.Linq.Enumerable.SelectMany(index.HybridSearch(grouping, engine).Hits, h => h.Merged));
+                var groups = index.HybridSearch(grouping, engine).Hits;
+                var members = System.Linq.Enumerable.ToList(System.Linq.Enumerable.SelectMany(groups, h => h.Merged));
+                ok(System.Linq.Enumerable.All(groups, h => System.Linq.Enumerable.All(h.Merged, m => m.BookId == h.BookId && m.LineIndex % 2 == h.LineIndex % 2)),
+                   "hybrid: semantic lines group by their section in the index");
                 ok(members.Count > 0 && System.Linq.Enumerable.All(members, m => m.SemanticScore.HasValue && m.Window.HasValue),
                    "hybrid: grouped lines carry their own vector score and window");
                 var ordered = Request(); ordered.Order = KitveiHakodesh.Search.HybridOrder.Books; ordered.BookOrder = new long[] { 3, 2 };
                 var o = index.HybridSearch(ordered, engine);
                 ok(o.Hits.Count > 0 && o.Hits[0].BookId == 3, "hybrid: books order");
                 var alone = index.HybridSearch(Request());
+                var wordsOnly = Request(); wordsOnly.Mode = KitveiHakodesh.Search.HybridMode.Lexical;
+                ok(index.HybridSearch(wordsOnly, engine).SemanticSkipped && !alone.SemanticSkipped && !r.SemanticSkipped, "hybrid: skipped is not unavailable");
                 ok(!alone.SemanticAvailable && alone.Mode == KitveiHakodesh.Search.HybridMode.Lexical && alone.Hits.Count >= 1, "hybrid: without a set, the full-text lines alone");
                 using var cts = new System.Threading.CancellationTokenSource();
                 cts.Cancel();

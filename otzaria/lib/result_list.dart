@@ -44,6 +44,13 @@ final class ResultList {
   /// matches no index words: take a row's words from [SearchHit.highlights].
   List<String> get terms => complete ? _held.terms : const [];
 
+  /// The word forms each word of the query expanded to and matched
+  /// ([SearchSession.groupTerms]): a list per word group, in the query's
+  /// order, empty for one not searched or without a match. What
+  /// `generateIndexHighlightPattern` takes as `perWordTerms` to paint the
+  /// opened book. Empty before [complete].
+  List<List<String>> get wordTerms => complete ? _held.wordTerms : const [];
+
   /// The search kept fewer hits than matched ([SearchInfo.truncated]: a
   /// walk's cap, or the request's [SearchOptions.maxHits]). Set on the last
   /// list.
@@ -186,6 +193,7 @@ final class _Held {
   /// The search's saved matcher, once it ended.
   Uint8List? matcher;
   var terms = const <String>[];
+  var wordTerms = const <List<String>>[];
   var truncated = false;
   var _total = 0, _validated = 0;
   var _books = Int64List(0), _bookHits = Int64List(0);
@@ -212,6 +220,7 @@ final class _Held {
       _books.lengthInBytes +
       _bookHits.lengthInBytes +
       terms.fold<int>(0, (n, t) => n + 2 * t.length) +
+      wordTerms.fold<int>(0, (n, g) => n + 8 * g.length) + // the strings are those of [terms]
       (matcher?.length ?? 0);
 }
 

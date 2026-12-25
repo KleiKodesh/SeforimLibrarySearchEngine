@@ -14,7 +14,15 @@ const WORDS: [&str; 4] = [A, B, C, D];
 
 /// A line whose id is its position.
 fn line(id: u64, book: u64, section: u64, text: &str) -> LineDoc {
-    LineDoc { line_id: id, position: id, book_id: book, text: text.into(), scope_key: Some(section), no_cross: false, extra: Vec::new() }
+    LineDoc {
+        line_id: id,
+        position: id,
+        book_id: book,
+        text: text.into(),
+        scope_key: Some(section),
+        no_cross: false,
+        extra: Vec::new(),
+    }
 }
 
 /// Deletes `gone` and adds `lines` in one commit: a segment of its own.
@@ -40,7 +48,10 @@ impl Random {
 
     /// One to three words, the first of `WORDS` less often than the last.
     fn text(&mut self) -> String {
-        (0..1 + self.below(3)).map(|_| WORDS[(self.below(4).max(self.below(4))) as usize]).collect::<Vec<_>>().join(" ")
+        (0..1 + self.below(3))
+            .map(|_| WORDS[(self.below(4).max(self.below(4))) as usize])
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -52,13 +63,24 @@ fn has(line: &LineDoc, word: &str) -> bool {
 fn sections_with(live: &BTreeMap<u64, LineDoc>, words: &[&str], min: usize) -> HashSet<u64> {
     let mut held: HashMap<u64, HashSet<&str>> = HashMap::new();
     for l in live.values() {
-        held.entry(l.scope_key.unwrap()).or_default().extend(words.iter().copied().filter(|w| has(l, w)));
+        held.entry(l.scope_key.unwrap())
+            .or_default()
+            .extend(words.iter().copied().filter(|w| has(l, w)));
     }
-    held.into_iter().filter(|(_, words)| words.len() >= min).map(|(key, _)| key).collect()
+    held.into_iter()
+        .filter(|(_, words)| words.len() >= min)
+        .map(|(key, _)| key)
+        .collect()
 }
 
 fn found(index: &LineIndex, o: &SearchOptions) -> Vec<u64> {
-    index.search_options(o).unwrap().hits.iter().map(|h| h.line_id).collect()
+    index
+        .search_options(o)
+        .unwrap()
+        .hits
+        .iter()
+        .map(|h| h.line_id)
+        .collect()
 }
 
 /// Random small libraries: books of sections of 1 to 9 lines; on half of them each book is followed
@@ -97,8 +119,14 @@ fn same_section_walk_equals_a_brute_force_reference() {
             }
         }
         // where each line goes (3: the peer), and the edits after
-        let at: Vec<u64> = lines.iter().map(|_| if one_segment { 0 } else { random.below(4) }).collect();
-        let fate: Vec<u64> = lines.iter().map(|_| if one_segment { 9 } else { random.below(10) }).collect();
+        let at: Vec<u64> = lines
+            .iter()
+            .map(|_| if one_segment { 0 } else { random.below(4) })
+            .collect();
+        let fate: Vec<u64> = lines
+            .iter()
+            .map(|_| if one_segment { 9 } else { random.below(10) })
+            .collect();
         let (rewritten, gone) = (|i: usize| fate[i] < 2, |i: usize| fate[i] == 2);
         let mut live: BTreeMap<u64, LineDoc> = BTreeMap::new();
         for (i, l) in lines.iter().enumerate().filter(|(i, _)| !gone(*i)) {
@@ -107,19 +135,44 @@ fn same_section_walk_equals_a_brute_force_reference() {
         let first: Vec<LineDoc> = lines
             .iter()
             .enumerate()
-            .map(|(i, l)| if rewritten(i) { LineDoc { text: random.text(), ..l.clone() } } else { l.clone() })
+            .map(|(i, l)| {
+                if rewritten(i) {
+                    LineDoc {
+                        text: random.text(),
+                        ..l.clone()
+                    }
+                } else {
+                    l.clone()
+                }
+            })
             .collect();
         for positions in [true, false] {
-            let options = IndexOptions { positions, keep_marks: false };
+            let options = IndexOptions {
+                positions,
+                keep_marks: false,
+            };
             let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
             let library = LineIndex::create_sample(dirs[0].path(), options).unwrap();
             let peer = Arc::new(LineIndex::create_sample(dirs[1].path(), options).unwrap());
-            let part = |p: u64| -> Vec<LineDoc> { (0..lines.len()).filter(|&i| at[i] == p).map(|i| first[i].clone()).collect() };
+            let part = |p: u64| -> Vec<LineDoc> {
+                (0..lines.len())
+                    .filter(|&i| at[i] == p)
+                    .map(|i| first[i].clone())
+                    .collect()
+            };
             let changes = |mine: &dyn Fn(u64) -> bool| -> (Vec<u64>, Vec<LineDoc>) {
                 let own: Vec<usize> = (0..lines.len()).filter(|&i| mine(at[i])).collect();
                 (
-                    own.iter().copied().filter(|&i| rewritten(i) || gone(i)).map(|i| i as u64).collect(),
-                    own.iter().copied().filter(|&i| rewritten(i)).map(|i| lines[i].clone()).collect(),
+                    own.iter()
+                        .copied()
+                        .filter(|&i| rewritten(i) || gone(i))
+                        .map(|i| i as u64)
+                        .collect(),
+                    own.iter()
+                        .copied()
+                        .filter(|&i| rewritten(i))
+                        .map(|i| lines[i].clone())
+                        .collect(),
                 )
             };
             edit(&library, &[], &part(0));
@@ -141,7 +194,11 @@ fn same_section_walk_equals_a_brute_force_reference() {
                     q.reverse();
                 }
                 let min = 1 + random.below(q.len() as u64) as usize;
-                let exclude: Vec<&str> = words.iter().copied().take(random.below(3) as usize).collect();
+                let exclude: Vec<&str> = words
+                    .iter()
+                    .copied()
+                    .take(random.below(3) as usize)
+                    .collect();
                 // a book filter holds the notes book of each of its books (as the hosts' do);
                 // position ranges are tried where every section's lines are neighbours
                 let books: Option<Vec<u64>> = (random.below(2) == 0).then(|| {
@@ -159,13 +216,22 @@ fn same_section_walk_equals_a_brute_force_reference() {
                 });
                 let in_scope = |l: &LineDoc| {
                     books.as_ref().is_none_or(|b| b.contains(&l.book_id))
-                        && ranges.as_ref().is_none_or(|r| r.iter().any(|&(a, b)| (a..=b).contains(&l.position)))
+                        && ranges
+                            .as_ref()
+                            .is_none_or(|r| r.iter().any(|&(a, b)| (a..=b).contains(&l.position)))
                 };
-                let blocked = if exclude.is_empty() { HashSet::new() } else { sections_with(&live, &exclude, exclude.len()) };
+                let blocked = if exclude.is_empty() {
+                    HashSet::new()
+                } else {
+                    sections_with(&live, &exclude, exclude.len())
+                };
                 let options = |q: &[&str]| SearchOptions {
                     books: books.clone(),
                     position_ranges: ranges.clone(),
-                    exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+                    exclude: Some(ExcludeOptions {
+                        same_section: true,
+                        ..Default::default()
+                    }),
                     ..ftslib_query_syntax::opts_neg(&q.join(" "), &exclude.join(" "))
                 };
                 let what = format!("round {round} query {query}: {q:?} min {min} not {exclude:?} books {books:?} ranges {ranges:?} positions={positions}");
@@ -181,22 +247,39 @@ fn same_section_walk_equals_a_brute_force_reference() {
                 let want: Vec<u64> = live
                     .values()
                     .filter(|l| in_scope(l) && q.iter().any(|w| has(l, w)))
-                    .filter(|l| holding.contains(&l.scope_key.unwrap()) && !blocked.contains(&l.scope_key.unwrap()))
+                    .filter(|l| {
+                        holding.contains(&l.scope_key.unwrap())
+                            && !blocked.contains(&l.scope_key.unwrap())
+                    })
                     .map(|l| l.line_id)
                     .collect();
                 assert_eq!(found(&library, &o), want, "{what}");
-                assert_eq!(library.count_options(&o, None).unwrap().total, want.len() as u64, "{what}");
+                assert_eq!(
+                    library.count_options(&o, None).unwrap().total,
+                    want.len() as u64,
+                    "{what}"
+                );
                 hits += want.len();
                 if ranges.is_some() {
                     // hits a search of the lines in range alone would miss
-                    let ranged: BTreeMap<u64, LineDoc> =
-                        live.iter().filter(|(_, l)| in_scope(l)).map(|(k, l)| (*k, l.clone())).collect();
+                    let ranged: BTreeMap<u64, LineDoc> = live
+                        .iter()
+                        .filter(|(_, l)| in_scope(l))
+                        .map(|(k, l)| (*k, l.clone()))
+                        .collect();
                     let alone = sections_with(&ranged, &q, min);
-                    cut += want.iter().filter(|id| !alone.contains(&live[*id].scope_key.unwrap())).count();
+                    cut += want
+                        .iter()
+                        .filter(|id| !alone.contains(&live[*id].scope_key.unwrap()))
+                        .count();
                 }
 
                 if positions && !exclude.is_empty() && q.len() > 1 {
-                    let crossing = SearchOptions { cross_line: true, max_word_distance: Some(4), ..options(&q[..2]) };
+                    let crossing = SearchOptions {
+                        cross_line: true,
+                        max_word_distance: Some(4),
+                        ..options(&q[..2])
+                    };
                     let all = SearchOptions {
                         exclude: None,
                         terms: ftslib_query_syntax::opts_plain(&q[..2].join(" ")).terms,
@@ -209,7 +292,10 @@ fn same_section_walk_equals_a_brute_force_reference() {
             }
         }
     }
-    assert!(hits > 2_000 && cut > 20, "too little to compare: {hits} hits, {cut} in sections cut by a range");
+    assert!(
+        hits > 2_000 && cut > 20,
+        "too little to compare: {hits} hits, {cut} in sections cut by a range"
+    );
 }
 
 /// The docs read follow the scope and the rarest word, not the library: the same in a library of
@@ -228,7 +314,11 @@ fn same_section_reads_do_not_grow_outside_the_scope() {
         let docs: Vec<LineDoc> = (0..lines)
             .map(|i| {
                 let mut text = B.to_string();
-                for (word, holds) in [(A, i % 2 == 0), (C, i == 205 || i == lines - 1), (D, i == 3)] {
+                for (word, holds) in [
+                    (A, i % 2 == 0),
+                    (C, i == 205 || i == lines - 1),
+                    (D, i == 3),
+                ] {
                     if holds {
                         text = format!("{text} {word}");
                     }
@@ -239,18 +329,35 @@ fn same_section_reads_do_not_grow_outside_the_scope() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let library = LineIndex::create_sample(dirs[0].path(), IndexOptions::default()).unwrap();
         edit(&library, &[], &docs);
-        let peer = Arc::new(LineIndex::create_sample(dirs[1].path(), IndexOptions::default()).unwrap());
-        edit(&peer, &[], &(0..30).map(|i| line((1 << 40) + i, 900, 1 << 40, B)).collect::<Vec<_>>());
+        let peer =
+            Arc::new(LineIndex::create_sample(dirs[1].path(), IndexOptions::default()).unwrap());
+        edit(
+            &peer,
+            &[],
+            &(0..30)
+                .map(|i| line((1 << 40) + i, 900, 1 << 40, B))
+                .collect::<Vec<_>>(),
+        );
         library.attach_peers(vec![peer.clone()]).unwrap();
 
         let reads = |q: &str, change: SearchOptions, hits: usize| {
             let before = library.same_section_docs_read();
-            let o = SearchOptions { terms: ftslib_query_syntax::opts_plain(q).terms, same_section: true, ..change };
+            let o = SearchOptions {
+                terms: ftslib_query_syntax::opts_plain(q).terms,
+                same_section: true,
+                ..change
+            };
             assert_eq!(found(&library, &o).len(), hits, "{q} in {lines} lines");
             library.same_section_docs_read() - before
         };
-        let book = |b: u64| SearchOptions { books: Some(vec![b]), ..Default::default() };
-        let range = |a: u64, b: u64| SearchOptions { position_ranges: Some(vec![(a, b)]), ..Default::default() };
+        let book = |b: u64| SearchOptions {
+            books: Some(vec![b]),
+            ..Default::default()
+        };
+        let range = |a: u64, b: u64| SearchOptions {
+            position_ranges: Some(vec![(a, b)]),
+            ..Default::default()
+        };
         let both = format!("{A} {B}");
         let rare = format!("{B} {C}");
         let common = [reads(&both, book(1), 100), reads(&both, range(203, 211), 9)];
@@ -265,7 +372,10 @@ fn same_section_reads_do_not_grow_outside_the_scope() {
         // batch. (A alone is read by the search itself, not by the section scope.)
         let before = library.same_section_docs_read();
         let not = SearchOptions {
-            exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+            exclude: Some(ExcludeOptions {
+                same_section: true,
+                ..Default::default()
+            }),
             ..ftslib_query_syntax::opts_neg(A, &format!("{B} {D}"))
         };
         assert_eq!(found(&library, &not).len() as u64, lines / 2 - 5);
@@ -286,7 +396,13 @@ fn same_section_in_a_segment_read_in_parts() {
     const LINES: u64 = 270_000;
     // sections of 7 lines: A in line 2 of each, B in line 5 of two of three, every tenth section C
     let (is_a, is_b) = (|i: u64| i % 7 == 2, |i: u64| i % 7 == 5 && i / 7 % 3 > 0);
-    let (dir, options) = (tempfile::tempdir().unwrap(), IndexOptions { positions: false, keep_marks: false });
+    let (dir, options) = (
+        tempfile::tempdir().unwrap(),
+        IndexOptions {
+            positions: false,
+            keep_marks: false,
+        },
+    );
     let index = LineIndex::create_sample(dir.path(), options).unwrap();
     let mut w = index.writer(1_000_000_000, 1).unwrap();
     for i in 0..LINES {
@@ -302,15 +418,25 @@ fn same_section_in_a_segment_read_in_parts() {
         w.add(&line(i, 1 + i / 50_000, i / 7 * 7, text)).unwrap();
     }
     w.commit(None).unwrap();
-    let same = |q: String| SearchOptions { same_section: true, ..ftslib_query_syntax::opts_plain(&q) };
+    let same = |q: String| SearchOptions {
+        same_section: true,
+        ..ftslib_query_syntax::opts_plain(&q)
+    };
     // (the last section is cut after its A: its B is past the end)
     let holds = |section: u64| section % 3 > 0 && section * 7 + 5 < LINES;
-    let want: Vec<u64> = (0..LINES).filter(|&i| (is_a(i) || is_b(i)) && holds(i / 7)).collect();
+    let want: Vec<u64> = (0..LINES)
+        .filter(|&i| (is_a(i) || is_b(i)) && holds(i / 7))
+        .collect();
     assert_eq!(found(&index, &same(format!("{A} {B}"))), want);
     let not = SearchOptions {
-        exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+        exclude: Some(ExcludeOptions {
+            same_section: true,
+            ..Default::default()
+        }),
         ..ftslib_query_syntax::opts_neg(A, &format!("{B} {C}"))
     };
-    let want: Vec<u64> = (0..LINES).filter(|&i| is_a(i) && !(holds(i / 7) && i / 7 % 10 == 0)).collect();
+    let want: Vec<u64> = (0..LINES)
+        .filter(|&i| is_a(i) && !(holds(i / 7) && i / 7 % 10 == 0))
+        .collect();
     assert_eq!(found(&index, &not), want);
 }

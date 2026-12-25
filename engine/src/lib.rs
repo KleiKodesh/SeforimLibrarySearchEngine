@@ -33,6 +33,7 @@ pub mod search {
     pub mod _line_shape;
     pub mod _regex;
     pub(crate) mod _same_section;
+    pub mod _saved_matcher;
     pub mod _wildcard;
     pub mod options;
     pub mod order;
@@ -65,6 +66,7 @@ pub use search::options::{
     SearchRequest, TypoModeSpec, WalkOptionsSpec, WordForm, WordMatchSpec, WordOptions, WordSpec,
 };
 pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult, HybridSession};
+pub use search::_saved_matcher::Highlighter;
 pub use search::_regex::{HebrewRegexQuery, RegexWord, UserRegex, UserRegexError};
 pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchCount, SearchInfo, SearchPaths, SearchResult};
 pub use search::snippets::session::{
@@ -119,6 +121,10 @@ pub enum Error {
     /// file): delete the directory, create it fresh and feed it. The message
     /// starts with [`NEEDS_REBUILD_PREFIX`].
     NeedsRebuild(String),
+    /// A saved matcher's bytes ([`SnippetSession::save_matcher`]) are damaged
+    /// or of another format version: search again and save it anew. The index
+    /// is not at fault.
+    SavedMatcher(String),
 }
 
 /// What kind of failure an [`Error`] is, for a host to decide on without
@@ -143,6 +149,8 @@ pub enum ErrorKind {
     /// The index's files are damaged or missing (a file not found, data
     /// corrupted, an unreadable layout): it needs a build.
     Damaged = 7,
+    /// [`Error::SavedMatcher`].
+    SavedMatcher = 8,
 }
 
 impl Error {
@@ -153,6 +161,7 @@ impl Error {
             Error::Busy(_) => ErrorKind::Busy,
             Error::NeedsRebuild(_) => ErrorKind::NeedsRebuild,
             Error::StaleResume => ErrorKind::StaleResume,
+            Error::SavedMatcher(_) => ErrorKind::SavedMatcher,
             Error::Unsupported(_) => ErrorKind::Other,
             Error::Io(e) => io_kind(e),
             Error::Tantivy(e) => tantivy_kind(e),
@@ -231,7 +240,7 @@ impl std::fmt::Display for Error {
             Error::Unsupported(m) => write!(f, "{m}"),
             Error::Cancelled => write!(f, "search cancelled"),
             Error::StaleResume => write!(f, "{STALE_RESUME_MESSAGE}"),
-            Error::Busy(m) => write!(f, "{m}"),
+            Error::Busy(m) | Error::SavedMatcher(m) => write!(f, "{m}"),
             Error::NeedsRebuild(m) => write!(f, "{NEEDS_REBUILD_PREFIX}{m}"),
         }
     }

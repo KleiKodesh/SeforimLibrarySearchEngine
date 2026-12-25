@@ -22,6 +22,9 @@ namespace KitveiHakodesh.Search
         Passing = 6,
         /// <summary>The index's files are missing or corrupted: build it again.</summary>
         Damaged = 7,
+        /// <summary>A saved matcher's bytes (<see cref="Highlighter.Open"/>) are damaged or of another
+        /// version: search again and save it anew.</summary>
+        SavedMatcher = 8,
     }
 
     /// <summary>Thrown when the native engine reports an error.</summary>

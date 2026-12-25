@@ -55,6 +55,8 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Snippets: window, context words, marks as UTF-16 offsets on host texts; best window or all matches (`snippets.rs`).
 - Hit positions of chosen hits from the postings, no text (`se_search_hit_positions`).
 - Marked terms of chosen hits (each snippet's marks as term ids, document order) from the postings, no text (`se_search_window_terms`).
+- Each hit's best window with its own matched words, one read of its positions (`se_search_window_words`); of equally tight windows, the one nearest to the query as typed.
+- Saved matcher: a finished search's matcher as bytes, opened with no index to locate and mark the texts of the rows shown (`_saved_matcher.rs`, `se_search_save_matcher`, `se_highlighter_*`).
 - Unindexed search (find in an open text with no index): words or a phrase, quote / mark options (`se_find_all_matches`); the library search's whole request (word signs, distance, order, proximity, phrases, negative words) on given texts, each its own document, equal to the indexed search (`unindexed_search.rs`, `se_find_in_texts`).
 
 ## Other (`engine/src`)

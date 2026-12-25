@@ -124,6 +124,15 @@ pub fn round_trip(msgpack: bool) {
             assert_eq!((&c["total"], &c["exact"], &c["declined"]), (&json!(want.len()), &json!(true), &json!(false)), "{sources}");
             assert_eq!(c["books"], counts["books"], "{sources}");
         }
+        // ABI 97: a hit's window with its words' term ids: matcher 0, word 1 to word 1, one term
+        let q = enc(msgpack, &json!({"terms": ftslib_query_syntax::terms("beta"), "sources": "library", "word_windows": true}));
+        let r = se_search(lib, q.as_ptr(), q.len());
+        assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let b = se_search_window_words(r, 0, u64::MAX);
+        assert_eq!(std::slice::from_raw_parts(b.data, b.len), [0, 1, 1, 1, 0]);
+        se_buffer_free(b);
+        assert_eq!(take(msgpack, se_search_take_new_terms(r)), json!(["beta"]));
+        se_search_close(r);
         let bad = enc(msgpack, &json!({"terms": [{"text": "alpha", "fuzzy_distance": "nine"}]}));
         assert!(se_search_count(lib, bad.as_ptr(), bad.len(), ptr::null()).is_null());
 
@@ -170,9 +179,27 @@ pub fn round_trip(msgpack: bool) {
         let b = se_search_locate_batch(r, ptrs.as_ptr(), lens.as_ptr(), 2);
         let flat = std::slice::from_raw_parts(b.data, b.len).to_vec();
         se_buffer_free(b);
-        // [1, score, distance, window words, start 0, end 10, flags, 1 mark, (0, 10, term 0)], then [0]
-        assert_eq!(flat, vec![1, 0, 0, u32::MAX, 0, 10, 0, 1, 0, 10, 0, 0]);
+        // [1, score, distance, window words, start 0, end 10, flags, 1 mark, 0 window terms, (0, 10, term 0)], then [0]
+        assert_eq!(flat, vec![1, 0, 0, u32::MAX, 0, 10, 0, 1, 0, 0, 10, 0, 0]);
         assert_eq!(take(msgpack, se_search_take_new_terms(r)), json!(["/^alpha[ ,]beta$/"]));
+        // ABI 97: the search's matcher as bytes, opened with no index: the same rows and terms
+        let mut size = 0usize;
+        let saved = se_search_save_matcher(r, &mut size);
+        assert!(!saved.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let h = se_highlighter_open(saved, size, 8, 0);
+        assert!(!h.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert!(se_highlighter_open(saved, size - 1, 8, 0).is_null());
+        assert_eq!(se_last_error_kind(), 8, "bytes cut short");
+        assert!(se_highlighter_open(saved, size, 8, 2).is_null(), "an unknown match mode");
+        se_bytes_free(saved, size);
+        let (nexts, next_lens) = ([ptr::null::<u8>(); 2], [0usize; 2]);
+        let b = se_highlighter_highlight(h, ptrs.as_ptr(), lens.as_ptr(), nexts.as_ptr(), next_lens.as_ptr(), 2);
+        assert_eq!(std::slice::from_raw_parts(b.data, b.len), flat);
+        se_buffer_free(b);
+        assert_eq!(take(msgpack, se_highlighter_take_new_terms(h)), json!(["/^alpha[ ,]beta$/"]));
+        assert_eq!(take(msgpack, se_highlighter_take_new_terms(h)), json!([]));
+        se_highlighter_close(h);
+        se_highlighter_close(ptr::null_mut());
         assert_eq!(take(msgpack, se_search_counts(r))["exact"], false);
         assert_eq!(se_search_count_batch(r, ptrs.as_ptr(), lens.as_ptr(), 1), 1);
         let counts = take(msgpack, se_search_counts(r));

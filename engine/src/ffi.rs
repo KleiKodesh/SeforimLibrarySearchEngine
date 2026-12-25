@@ -2498,7 +2498,7 @@ use std::path::PathBuf;
 use std::ptr;
 
 use seforim_engine::{
-    CancelToken, ExtraKind, ExtraValue, CompletionOptions, CompletionSession, HitLines, LineDoc, LineIndex, LineRef, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
+    CancelToken, ExtraKind, ExtraValue, CompletionOptions, CompletionSession, Highlighter, HitLines, LineDoc, LineIndex, LineRef, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
 };
 
 thread_local! {
@@ -2577,7 +2577,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 96; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 97; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -2685,8 +2685,8 @@ pub unsafe extern "C" fn se_bytes_free(data: *mut u8, len: usize) {
 
 /// Owned bytes for a `ptr + out_len` output. Never null on success: an
 /// empty text is a dangling, non-null pointer with length 0 (still freed).
-unsafe fn out_bytes(s: String, out_len: *mut usize) -> *mut u8 {
-    let bytes = s.into_bytes().into_boxed_slice();
+unsafe fn out_bytes(s: impl Into<Vec<u8>>, out_len: *mut usize) -> *mut u8 {
+    let bytes = s.into().into_boxed_slice();
     *out_len = bytes.len();
     Box::into_raw(bytes) as *mut u8
 }
@@ -3944,7 +3944,8 @@ pub unsafe extern "C" fn se_search(
 /// 3 busy (held elsewhere: retry later), 4 needs rebuild (the message starts
 /// with `index needs rebuild: `), 5 stale resume, 6 passing (an I/O failure
 /// that may pass: access, a file in use, out of memory...), 7 damaged (files
-/// missing or corrupted: build the index again). A host decides on the kind,
+/// missing or corrupted: build the index again), 8 a saved matcher that cannot
+/// be read (`se_highlighter_open`: search again). A host decides on the kind,
 /// e.g. whether an index that failed to open needs a build.
 #[no_mangle]
 pub extern "C" fn se_last_error_kind() -> u32 {
@@ -4234,9 +4235,44 @@ pub unsafe extern "C" fn se_search_copy_windows(
     })
 }
 
-/// Number of u32 a located snippet occupies in the flat form, beyond its marks:
-/// score, word_distance, window_word_count, start, end, flags, mark_count.
-pub const SNIPPET_HEADER_U32: usize = 7;
+/// The word-level descriptors of hits `[offset, offset+count)` as
+/// `se_search_copy_windows` gives them, each with its window's own matched
+/// words, both from ONE read of the hit's positions (during the search, or
+/// here). Output, per hit in order: matcher, left, right (`u32::MAX` x3 = none,
+/// a cross-line pair), a count, then that many term ids (the search's term
+/// table, `se_search_take_new_terms`) in word order: what
+/// `se_search_window_terms` reads again with a context of 0 words, and every
+/// reading of a paired reading at the window's ends. Fewer hits than asked at
+/// the end of the hits taken in; an empty buffer when the search keeps no
+/// windows (no `se_last_error` message then).
+///
+/// # Safety
+/// `search` must be live; not called at once with another call on it.
+#[no_mangle]
+pub unsafe extern "C" fn se_search_window_words(search: *mut SearchResult, offset: u64, count: u64) -> SeBuffer {
+    let empty = SeBuffer {
+        data: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    };
+    guard(empty, || {
+        let search = search.as_mut().ok_or("null search")?;
+        let got = search.window_words(offset as usize, count as usize).map_err(err)?;
+        let mut out: Vec<u32> = Vec::with_capacity(got.len() * 8);
+        for (w, terms) in got {
+            out.extend([w.matcher, w.left, w.right, terms.len() as u32]);
+            out.extend(terms);
+        }
+        Ok(SeBuffer::from_vec(out))
+    })
+}
+
+/// Number of u32 a located snippet occupies in the flat form, beyond its marks
+/// and window terms: score, word_distance, window_word_count, start, end,
+/// flags, mark_count, window_term_count. The marks follow (start, length,
+/// term_id each), then the window terms (term ids of the best window's own
+/// words, no context word, in word order).
+pub const SNIPPET_HEADER_U32: usize = 8;
 
 /// The packed output of the locate calls (issue #55 item 115: one copy of the
 /// loop): per snippet `[0]` (no pass), `[1, snippet...]`, or with `pairs`
@@ -4269,7 +4305,9 @@ fn write_snippet(s: &Snippet, out: &mut Vec<u32>) {
     out.push(s.end as u32);
     out.push(s.flags);
     out.push((s.marks.len() / 3) as u32);
+    out.push(s.window_terms.len() as u32);
     out.extend_from_slice(&s.marks);
+    out.extend_from_slice(&s.window_terms);
 }
 
 /// A flat u32 buffer the engine owns; read it, then free it with
@@ -4344,7 +4382,8 @@ unsafe fn text_args<'a>(
 /// UTF-8 strings given as parallel pointer and length arrays. Output, per
 /// text: `[0]` when the line does not pass (filters), else `[1]` followed by
 /// the snippet (SNIPPET_HEADER_U32 values, then mark_count × (start, length,
-/// term_id)). Offsets are UTF-16 units into each text.
+/// term_id), then window_term_count term ids). Offsets are UTF-16 units into
+/// each text.
 ///
 /// # Safety
 /// Arrays must hold `count` entries; each text valid for its length and
@@ -4395,14 +4434,18 @@ pub unsafe extern "C" fn se_search_locate_batch(
 pub unsafe extern "C" fn se_search_set_match_mode(search: *mut SearchResult, mode: u32) -> i32 {
     guard(-1, || {
         let search = search.as_mut().ok_or("null search")?;
-        let mode = match mode {
-            0 => seforim_engine::MatchMode::BestWindow,
-            1 => seforim_engine::MatchMode::AllMatches,
-            m => return Err(format!("unknown match mode {m}")),
-        };
-        search.session.set_match_mode(mode);
+        search.session.set_match_mode(match_mode(mode)?);
         Ok(0)
     })
+}
+
+/// The `mode` of `se_search_set_match_mode` and `se_highlighter_open`.
+fn match_mode(mode: u32) -> Result<seforim_engine::MatchMode, String> {
+    match mode {
+        0 => Ok(seforim_engine::MatchMode::BestWindow),
+        1 => Ok(seforim_engine::MatchMode::AllMatches),
+        m => Err(format!("unknown match mode {m}")),
+    }
 }
 
 /// `se_find_all_matches` flag: only runs of the words in order at
@@ -4901,6 +4944,100 @@ pub unsafe extern "C" fn se_search_group_terms(search: *const SearchResult) -> *
 pub unsafe extern "C" fn se_search_close(search: *mut SearchResult) {
     if !search.is_null() {
         freed_later::free(Box::from_raw(search));
+    }
+}
+
+// ── Saved matcher (highlighting without the index) ─────────────────────
+
+/// The search's matcher as bytes (`SnippetSession::save_matcher`): all that
+/// `se_highlighter_open` needs to locate and mark the texts of this search's
+/// hits later, with no index, no position and no new search. They carry a
+/// format version of their own. Free (`ptr + out_len`) with `se_bytes_free`;
+/// null on error.
+///
+/// # Safety
+/// `search` must be live; `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn se_search_save_matcher(search: *const SearchResult, out_len: *mut usize) -> *mut u8 {
+    guard(ptr::null_mut(), || {
+        let search = search.as_ref().ok_or("null search")?;
+        if out_len.is_null() {
+            return Err("null out_len".into());
+        }
+        Ok(out_bytes(search.session.save_matcher().map_err(err)?, out_len))
+    })
+}
+
+/// Opens a saved matcher (`se_search_save_matcher`): `context_words` a side,
+/// `mode` as `se_search_set_match_mode`. The bytes are copied. Null on error;
+/// bytes that are damaged, cut short or of another format version give error
+/// kind 8 (`se_last_error_kind`): search again.
+///
+/// # Safety
+/// `bytes` must be valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_highlighter_open(bytes: *const u8, len: usize, context_words: u32, mode: u32) -> *mut Highlighter {
+    guard(ptr::null_mut(), || {
+        let bytes: &[u8] = match (bytes.is_null(), len) {
+            (_, 0) => &[],
+            (true, _) => return Err("null bytes".into()),
+            _ => std::slice::from_raw_parts(bytes, len),
+        };
+        let h = Highlighter::open(bytes, context_words as usize, match_mode(mode)?).map_err(err)?;
+        Ok(Box::into_raw(Box::new(h)))
+    })
+}
+
+/// The snippets of `count` rows, texts and next lines given and snippets
+/// returned as `se_search_locate_pairs` does (the same code): `[0]`,
+/// `[1, snippet...]` or `[2, break, snippet...]` per row. Term ids are this
+/// highlighter's own (`se_highlighter_take_new_terms`), from 0.
+///
+/// # Safety
+/// As `se_search_locate_pairs`; not called at once with another call on `highlighter`.
+#[no_mangle]
+pub unsafe extern "C" fn se_highlighter_highlight(
+    highlighter: *mut Highlighter,
+    texts: *const *const u8,
+    lens: *const usize,
+    next_texts: *const *const u8,
+    next_lens: *const usize,
+    count: usize,
+) -> SeBuffer {
+    let empty = SeBuffer {
+        data: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    };
+    guard(empty, || {
+        let highlighter = highlighter.as_mut().ok_or("null highlighter")?;
+        let rows = pair_args(texts, lens, next_texts, next_lens, count)?;
+        let located = highlighter.highlight(&rows).map_err(err)?;
+        Ok(SeBuffer::from_vec(pack_snippets(located, true, count)))
+    })
+}
+
+/// Terms added to the highlighter's term table since the previous call, as
+/// `se_search_take_new_terms`.
+///
+/// # Safety
+/// `highlighter` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_highlighter_take_new_terms(highlighter: *mut Highlighter) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let highlighter = highlighter.as_mut().ok_or("null highlighter")?;
+        Ok(out_value(&highlighter.take_new_terms())?)
+    })
+}
+
+/// Closes a highlighter (freed as a closed search is, off the caller's path).
+///
+/// # Safety
+/// `highlighter` must come from `se_highlighter_open` and not be closed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_highlighter_close(highlighter: *mut Highlighter) {
+    if !highlighter.is_null() {
+        freed_later::free(Box::from_raw(highlighter));
     }
 }
 

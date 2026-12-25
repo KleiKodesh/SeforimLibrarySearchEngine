@@ -57,6 +57,7 @@ fn last_error_kind_comes_from_the_error() {
     assert_eq!(kind(Error::NeedsRebuild("old layout".into())), ErrorKind::NeedsRebuild as u32);
     assert_eq!(kind(Error::StaleResume), ErrorKind::StaleResume as u32);
     assert_eq!(kind(Error::Cancelled), ErrorKind::Cancelled as u32);
+    assert_eq!((kind(Error::SavedMatcher("old bytes".into())), ErrorKind::SavedMatcher as u32), (8, 8));
     assert_eq!(se_last_error_cancelled(), 1);
     let io = |k: std::io::ErrorKind| kind(Error::Io(std::io::Error::from(k)));
     assert_eq!(io(std::io::ErrorKind::PermissionDenied), ErrorKind::Passing as u32);

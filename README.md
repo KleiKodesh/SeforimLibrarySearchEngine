@@ -26,6 +26,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ Full-text engine on a modified tantivy, with FST walks and matched terms in one pass
 - ✅ The same results as FtsLib (measured parity), and Otzaria's search options
 - ✅ Snippets, find-in-text and hit lists from positions
+- ✅ Scrolling finished results without searching again: a search's matcher saved as bytes marks the texts of the shown rows with no index
 - ✅ Autocomplete (Rust and C#; Dart API still to come)
 - ✅ Shared indexes and peer indexes (each app keeps its own user documents)
 - ✅ C ABI with thin C# and Dart APIs; prebuilt native libraries published per commit

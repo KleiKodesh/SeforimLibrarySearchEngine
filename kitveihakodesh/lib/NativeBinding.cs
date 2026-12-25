@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 96;
+        public const int Expected = 97;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -383,6 +383,25 @@ namespace KitveiHakodesh.Search.Native
         public static extern ulong se_search_copy_windows(SearchHandle search, ulong offset, ulong count, uint* output);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern SeBuffer se_search_window_words(SearchHandle search, ulong offset, ulong count);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_search_save_matcher(SearchHandle search, UIntPtr* outLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern HighlighterHandle se_highlighter_open(byte* bytes, UIntPtr len, uint contextWords, uint mode);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern SeBuffer se_highlighter_highlight(HighlighterHandle highlighter, IntPtr* texts, UIntPtr* lens,
+                                                               IntPtr* nextTexts, UIntPtr* nextLens, UIntPtr count);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_highlighter_take_new_terms(HighlighterHandle highlighter);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_highlighter_close(IntPtr highlighter);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern SeBuffer se_search_finish_windows(SearchHandle search, uint* windows, IntPtr* texts, UIntPtr* lens,
                                                                IntPtr* nextTexts, UIntPtr* nextLens, UIntPtr count);
 
@@ -679,6 +698,14 @@ namespace KitveiHakodesh.Search.Native
         protected override bool ReleaseHandle() { NativeMethods.se_search_close(handle); return true; }
     }
 
+    /// <summary>Owns a native highlighter pointer; freed exactly once.</summary>
+    internal sealed class HighlighterHandle : SafeHandle
+    {
+        public HighlighterHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_highlighter_close(handle); return true; }
+    }
+
     /// <summary>Owns a native autocomplete session; freed exactly once.</summary>
     internal sealed class CompletionHandle : SafeHandle
     {
@@ -775,7 +802,7 @@ namespace KitveiHakodesh.Search.Native
         {
             if (NativeMethods.se_last_error_cancelled() != 0) return new OperationCanceledException(message);
             uint kind = NativeMethods.se_last_error_kind();
-            return new SeforimEngineException(message, kind >= 1 && kind <= 7 ? (EngineErrorKind)kind : EngineErrorKind.Other);
+            return new SeforimEngineException(message, kind >= 1 && kind <= 8 ? (EngineErrorKind)kind : EngineErrorKind.Other);
         }
 
         /// <summary>Throws when a status call failed.</summary>
@@ -805,6 +832,19 @@ namespace KitveiHakodesh.Search.Native
         {
             if (p == IntPtr.Zero) throw Fail(LastError());
             try { return Utf8.GetString((byte*)p, checked((int)(ulong)len)); }
+            finally { NativeMethods.se_bytes_free(p, len); }
+        }
+
+        /// <summary>Copies and frees engine-owned bytes given as pointer + length.</summary>
+        public static byte[] TakeRawBytes(IntPtr p, UIntPtr len)
+        {
+            if (p == IntPtr.Zero) throw Fail(LastError());
+            try
+            {
+                var bytes = new byte[checked((int)(ulong)len)];
+                Marshal.Copy(p, bytes, 0, bytes.Length);
+                return bytes;
+            }
             finally { NativeMethods.se_bytes_free(p, len); }
         }
 

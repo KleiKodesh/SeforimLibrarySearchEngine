@@ -417,6 +417,12 @@ final class AsyncSearchSession {
   /// [SearchSession.wordWindows].
   Future<List<WordWindow>> wordWindows(int offset, int count) => _call('wordWindows', offset, count);
 
+  /// [SearchSession.windowWords].
+  Future<List<(WordWindow, List<int>)>> windowWords(int offset, int count) => _call('windowWords', offset, count);
+
+  /// [SearchSession.saveMatcher] ([Highlighter.open] then needs no worker).
+  Future<Uint8List> saveMatcher() => _call('saveMatcher');
+
   /// [SearchSession.windowTerms].
   Future<List<List<int>?>> windowTerms(List<int> lineIds) => _call('windowTerms', lineIds, null);
 
@@ -654,6 +660,10 @@ void _workerMain((SendPort, String, String?, bool, bool) args) {
           value = s().locatePairs((b as List).cast<String>(), (c as List).cast<String?>());
         case 'wordWindows':
           value = s().wordWindows(b as int, c as int);
+        case 'windowWords':
+          value = s().windowWords(b as int, c as int);
+        case 'saveMatcher':
+          value = s().saveMatcher();
         case 'windowTerms':
           value = s().windowTerms((b as List).cast<int>());
         case 'finishWindows':

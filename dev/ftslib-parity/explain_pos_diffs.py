@@ -20,7 +20,7 @@ import ctypes as C, json, re, sqlite3, sys
 from pathlib import Path
 
 R = 1 << 52
-HDR = 7
+HDR = 8
 
 
 class Buf(C.Structure):
@@ -135,7 +135,7 @@ def locate(d, s, text):
     d.se_buffer_free(buf)
     if not v or v[0] == 0:
         return None
-    score, dist, wc, start, end, flags, nm = v[1:1 + HDR]
+    score, dist, wc, start, end, flags, nm, _ = v[1:1 + HDR]
     marks = [v[1 + HDR + 3 * i] for i in range(nm)]
     return dict(dist=dist, words=wc, start=start, end=end,
                 mark_words=sorted({len(WORD.findall(text.encode("utf-16-le")[:2 * m].decode("utf-16-le", "ignore"))) for m in marks}))

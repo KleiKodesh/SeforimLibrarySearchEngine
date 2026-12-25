@@ -177,10 +177,15 @@ final class SearchSession implements Finalizable {
   /// offsets into `text + "\n" + next`.
   List<Snippet?> locatePairs(List<String> texts, List<String?> nextTexts) {
     final n = texts.length;
+    if (n == 0) return [];
+    return _readPairs(
+        _withPairs(texts, nextTexts, (p, l, np, nl) => _n.takeBuffer(_n.locatePairs(_h, p, l, np, nl, n))), n);
+  }
+
+  /// The snippets of [n] rows as the calls that take next lines pack them:
+  /// 0, 1 + a snippet, or 2 + the break + a snippet.
+  static List<Snippet?> _readPairs(Uint32List data, int n) {
     final out = List<Snippet?>.filled(n, null);
-    if (n == 0) return out;
-    final data = _withPairs(texts, nextTexts,
-        (p, l, np, nl) => _n.takeBuffer(_n.locatePairs(_h, p, l, np, nl, n)));
     var at = 0;
     for (var i = 0; i < n; i++) {
       final kind = data[at++];
@@ -210,6 +215,38 @@ final class SearchSession implements Finalizable {
       calloc.free(raw);
     }
   }
+
+  /// [wordWindows], each with its window's own matched words: term ids of this
+  /// session's table ([takeNewTerms]) in word order, no context word whatever
+  /// [contextWords] is ([Snippet.windowTerms]); both come from one read of the
+  /// hit's positions. A [WordWindow.none] hit (a cross-line pair) has none.
+  List<(WordWindow, List<int>)> windowWords(int offset, int count) {
+    if (count <= 0 || offset < 0 || offset >= hitCount) return const [];
+    final data = _n.takeBuffer(_n.searchWindowWords(_h, offset, count));
+    final out = <(WordWindow, List<int>)>[];
+    for (var at = 0; at < data.length;) {
+      final end = at + 4 + data[at + 3];
+      out.add((WordWindow(data[at], data[at + 1], data[at + 2]), data.sublist(at + 4, end)));
+      at = end;
+    }
+    return out;
+  }
+
+  /// This search's matcher as bytes: all that [Highlighter.open] needs to
+  /// locate and mark the texts of its hits later, with no index and no new
+  /// search. Whole as soon as the search returned (a streamed one too). They
+  /// hold a format version of their own: keep them as long as the hits, and
+  /// search again when a newer engine refuses them.
+  Uint8List saveMatcher() => using((a) {
+        final len = a<Size>();
+        final p = _n.searchSaveMatcher(_h, len);
+        if (p == nullptr) throw _n.error();
+        try {
+          return Uint8List.fromList(p.asTypedList(len.value));
+        } finally {
+          _n.bytesFree(p, len.value);
+        }
+      });
 
   /// The term ids of each line's snippet marks, in document order, read from
   /// the index positions with no text (lazy: only the lines asked; an index
@@ -247,8 +284,7 @@ final class SearchSession implements Finalizable {
   List<Snippet?> finishWindows(List<WordWindow> windows, List<String> texts, [List<String?>? nextTexts]) {
     final n = texts.length;
     if (windows.length != n) throw ArgumentError('one window per text');
-    final out = List<Snippet?>.filled(n, null);
-    if (n == 0) return out;
+    if (n == 0) return [];
     final w = calloc<Uint32>(3 * n);
     try {
       for (var i = 0; i < n; i++) {
@@ -256,21 +292,13 @@ final class SearchSession implements Finalizable {
         w[3 * i + 1] = windows[i].left;
         w[3 * i + 2] = windows[i].right;
       }
-      final data = _withPairs(texts, nextTexts ?? List<String?>.filled(n, null),
-          (p, l, np, nl) => _n.takeBuffer(_n.finishWindows(_h, w, p, l, np, nl, n)));
-      var at = 0;
-      for (var i = 0; i < n; i++) {
-        final kind = data[at++];
-        if (kind == 0) continue;
-        final brk = kind == 2 ? data[at++] : null;
-        final (s, next) = Snippet.read(data, at, brk);
-        out[i] = s;
-        at = next;
-      }
+      return _readPairs(
+          _withPairs(texts, nextTexts ?? List<String?>.filled(n, null),
+              (p, l, np, nl) => _n.takeBuffer(_n.finishWindows(_h, w, p, l, np, nl, n))),
+          n);
     } finally {
       calloc.free(w);
     }
-    return out;
   }
 
   /// [countBatch] for hits given with their next line's text.
@@ -436,6 +464,68 @@ final class SearchSession implements Finalizable {
     if (_handle == nullptr) return;
     _n.searchCloseFinalizer.detach(this);
     _n.searchClose(_handle);
+    _handle = nullptr;
+  }
+}
+
+/// The snippets of a finished search opened from its saved matcher
+/// ([SearchSession.saveMatcher]): the texts of the rows to show in, their
+/// marks out. Needs no index and no search, so a host that keeps its hits
+/// scrolls through them reading only the shown rows' texts, also after the
+/// index was updated or closed. Holds the matched terms only. Used on the
+/// isolate that opened it (on a worker: `SearchWorker.run` keeps it there).
+final class Highlighter implements Finalizable {
+  Highlighter._(this._handle, this.contextWords) {
+    _n.highlighterCloseFinalizer.attach(this, _handle, detach: this);
+  }
+
+  /// Opens saved bytes: [contextWords] words of context a side, [matchMode]
+  /// as [SearchSession.matchMode]. Bytes that are damaged or of another
+  /// version throw a [SeforimEngineException] of kind
+  /// [EngineErrorKind.savedMatcher].
+  factory Highlighter.open(Uint8List savedMatcher,
+          {required int contextWords, SnippetMatchMode matchMode = SnippetMatchMode.bestWindow}) =>
+      using((a) {
+        if (contextWords < 0) throw RangeError.value(contextWords, 'contextWords');
+        final p = a<Uint8>(savedMatcher.isEmpty ? 1 : savedMatcher.length);
+        p.asTypedList(savedMatcher.length).setAll(0, savedMatcher);
+        return Highlighter._(
+            _n.checkPtr(_n.highlighterOpen(p, savedMatcher.length, contextWords, matchMode.index)), contextWords);
+      });
+
+  static SeforimNative get _n => SeforimNative.instance;
+
+  Pointer<Void> _handle;
+
+  /// Words of context per side.
+  final int contextWords;
+
+  Pointer<Void> get _h => _handle == nullptr ? throw StateError('Highlighter is closed') : _handle;
+
+  /// Each row's snippet, as [SearchSession.locatePairs] gives it (the same
+  /// engine code): a row is a hit's text and, for a hit with
+  /// [PlacedHit.nextLineId], its next line's ([nextTexts] left out: none has
+  /// one). Null: the text does not match. Term ids are this highlighter's own
+  /// ([takeNewTerms]).
+  List<Snippet?> highlight(List<String> texts, [List<String?>? nextTexts]) {
+    final n = texts.length;
+    if (n == 0) return [];
+    return SearchSession._readPairs(
+        SearchSession._withPairs(texts, nextTexts ?? List<String?>.filled(n, null),
+            (p, l, np, nl) => _n.takeBuffer(_n.highlighterHighlight(_h, p, l, np, nl, n))),
+        n);
+  }
+
+  /// Terms added to the term table since the previous call, in id order: a
+  /// mark's termId indexes the concatenation of every call's result.
+  List<String> takeNewTerms() =>
+      (jsonDecode(_n.takeString(_n.highlighterTakeNewTerms(_h))) as List).cast<String>();
+
+  /// Frees it. Idempotent.
+  void close() {
+    if (_handle == nullptr) return;
+    _n.highlighterCloseFinalizer.detach(this);
+    _n.highlighterClose(_handle);
     _handle = nullptr;
   }
 }

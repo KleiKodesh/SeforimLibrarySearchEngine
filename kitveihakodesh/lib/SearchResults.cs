@@ -108,6 +108,9 @@ namespace KitveiHakodesh.Search
         public int End { get; internal set; }
         /// <summary>(start, length, termId) triples; termId indexes the session's term table.</summary>
         public int[] Marks { get; internal set; } = Array.Empty<int>();
+        /// <summary>Term ids of the best window's own matched words, no context word, in word order:
+        /// what a relevance sort reads, whatever context is shown. Empty for a line regex.</summary>
+        public int[] WindowTerms { get; internal set; } = Array.Empty<int>();
         /// <summary><see cref="FlagLeadingEllipsis"/> | <see cref="FlagTrailingEllipsis"/>.</summary>
         public int Flags { get; internal set; }
 
@@ -122,7 +125,7 @@ namespace KitveiHakodesh.Search
         /// locate again over a longer text, e.g. the line joined with its neighbours.</summary>
         public bool IsShort(int contextWords) => WindowWordCount < contextWords;
 
-        /// <summary>Reads one record of the native flat format: header + marks.</summary>
+        /// <summary>Reads one record of the native flat format: header, marks, window terms.</summary>
         internal static Snippet Read(uint[] data, ref int i)
         {
             var s = new Snippet
@@ -134,13 +137,39 @@ namespace KitveiHakodesh.Search
                 End = (int)data[i + 4],
                 Flags = (int)data[i + 5],
             };
-            int markCount = (int)data[i + 6];
-            i += 7;
-            var marks = new int[markCount * 3];
-            for (int m = 0; m < marks.Length; m++) marks[m] = (int)data[i + m];
-            i += marks.Length;
-            s.Marks = marks;
+            int marks = (int)data[i + 6] * 3, terms = (int)data[i + 7];
+            i += 8;
+            s.Marks = Ints(data, ref i, marks);
+            s.WindowTerms = Ints(data, ref i, terms);
             return s;
+        }
+
+        /// <summary><paramref name="count"/> values from <paramref name="i"/> on.</summary>
+        internal static int[] Ints(uint[] data, ref int i, int count)
+        {
+            if (count == 0) return Array.Empty<int>();
+            var values = new int[count];
+            for (int k = 0; k < count; k++) values[k] = (int)data[i + k];
+            i += count;
+            return values;
+        }
+
+        /// <summary>The snippets of <paramref name="n"/> rows as the calls that take next lines pack
+        /// them: 0, 1 + a snippet, or 2 + the break + a snippet.</summary>
+        internal static Snippet?[] ReadPairs(uint[] data, int n)
+        {
+            var results = new Snippet?[n];
+            int at = 0;
+            for (int i = 0; i < n; i++)
+            {
+                uint kind = data[at++];
+                if (kind == 0) continue;
+                int? brk = kind == 2 ? (int?)data[at++] : null;
+                var s = Read(data, ref at);
+                s.BreakAt = brk;
+                results[i] = s;
+            }
+            return results;
         }
 
         private static int Clamp(uint v) => v > int.MaxValue ? int.MaxValue : (int)v;

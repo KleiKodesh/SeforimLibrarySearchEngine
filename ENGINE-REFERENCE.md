@@ -3019,6 +3019,43 @@ lines): finishing locates it from its two lines. A text that
 disagrees with the positions (the line changed since indexing) finishes as
 no snippet. Off (default): nothing kept, nothing costs.
 
+**A window with its own words** (ABI 97; C ABI `se_search_window_words`, C#
+`SearchSession.GetWindowWords`, Dart `SearchSession.windowWords`, Rust
+`SearchResult::window_words`): each hit's `WordWindow` and the term ids of the matched
+words in it, in word order, with no context word whatever the session's context is. Both
+come from ONE read of the hit's positions: the one that decided the hit during the search
+(the window's words are then kept beside its window), or one made in the call when no rule
+read them. Kept memory per hit: 12 bytes of window, 8 of offset, 4 per matched word of the
+window. Every located `Snippet` says the same words (`window_terms`). The words of one
+position (a paired reading) are listed by term, and at the window's ends every matched reading
+is listed. A cross-line pair has none (its snippet has).
+
+**Which of several equally tight windows** (ABI 97, an index with positions, where spans are
+counted in words): the one whose typed words stand in the query's order, then the one of typed
+words only (no word an expansion added), then the earliest (`snippets.rs` `pick_window`; the
+typed words come with the matcher, `PreparedQueryGroups::with_typed`: a slot's word and its
+alternatives as typed, `*` at the ends, nikud and quotes aside). It is the window shown, kept
+(`WordWindow`) and marked; which lines match and their word distance do not change, and only the
+tied windows' own words are read. Kitvei HaKodesh's rule (its `SnippetWindowLocator`). An index
+without positions counts spans in characters and keeps the earliest. Test
+`from_positions::the_best_of_equally_tight_windows` (against a brute force).
+
+**Saved matcher** (ABI 97; `search/_saved_matcher.rs`; C ABI `se_search_save_matcher` and
+`se_highlighter_*`, C# `SearchSession.SaveMatcher` and `Highlighter`, Dart
+`SearchSession.saveMatcher` and `Highlighter`): scrolling through finished results without
+searching again. A search gives its matcher as bytes (the ways of matching with their matched
+terms, the text-level negatives, the line regex, whether marks are kept, lines have parts and
+spans count words); the host keeps them beside its hits. A highlighter opened from them, with
+the context words and match mode of its choice, takes the texts of the rows to show (and a
+cross-line hit's next line) and gives each row's snippet: the session's own text locate
+(`SnippetSession::try_locate_pairs`), many rows a call, with its own term table. It reads no
+index and no position, so it works after the index was updated, closed or deleted, and the
+matched terms stay the search's. The bytes are complete once the search call returned (a
+streamed search too). They start with a format version of their own and a checksum: bytes that
+are damaged, cut short or of another version fail with error kind 8 (search again); bump
+`VERSION` when the bytes or what they mean change (the locator's rules, the tokenizer's terms).
+The checksum finds damage, not forgery. Tests: `units/search/_saved_matcher.rs`.
+
 **Matched word positions of chosen hits** (ABI 54; C ABI `se_search_hit_positions`,
 C# `SearchSession.HitPositions(lineIds)`, Rust `SnippetSession::try_hit_positions`):
 lazy, for the hits a host shows (e.g. a PDF page strip boxing the exact words); the
@@ -4072,6 +4109,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 97: a saved matcher: se_search_save_matcher (a finished search's matcher as bytes, with a format version of their own) and se_highlighter_open / _highlight / _take_new_terms / _close (the texts located with no index; C# `SearchSession.SaveMatcher` + `Highlighter`, Dart `SearchSession.saveMatcher` + `Highlighter`); error kind 8 (saved matcher unreadable); se_search_window_words (each hit's window and its words from one read of its positions; C# `GetWindowWords`, Dart `windowWords`); a packed snippet's header has an eighth value, window_term_count, and those term ids after the marks (C# `Snippet.WindowTerms`, Dart `Snippet.windowTerms`); among equally tight windows (in words) the one with the typed words in query order, then of typed words only, then the earliest
 - 96: se_writer_refresh removed (search before the commit; a host commits early instead) and the rules' `refresh` key with it (an unknown key now); C# `SeforimIndexWriter.Refresh` / `IndexRules.Refresh` and Dart `IndexWriter.refresh` / `IndexRules.refresh` / the async writer's `refresh` removed
 - 95: combined search `relocate_lines` + `need_books` + se_hybrid_session_add_book_rows (an option, off by default: the set's lines moved to the host library's current lines before fusion, for a library at another version than its set; C# `HybridSearchRequest.RelocateLines` + `HybridSession` `bookRows`, Dart `relocateLines` + `bookRows`); se_sss_relocate (a set's lines of one book in the current library, for results outside fusion; C# `SemanticEngine.Relocate`, Dart `SemanticEngine.relocate`); `foundational_books` also reach the semantic side (its lines of those books get the bonus) and `plain_fusion`'s foundational-books query takes 7.6.2's share 0.5 (runs only with `foundational_books`); SeforimSemanticSearch nprobe 256
 - 94: open flag SE_OPEN_WARM (with SE_OPEN_NO_MERGE the reader still runs its page warmer); se_last_error_kind (the kind of the thread's last error, read from the engine's error itself: 0 none, 1 other, 2 cancelled, 3 busy, 4 needs rebuild, 5 stale resume, 6 passing I/O failure, 7 damaged files; C# `SeforimEngineException.Kind` / `EngineErrorKind`, Dart `SeforimEngineException.errorKind` / `EngineErrorKind`; the hosts' `isEngineBusy`, `isIndexNeedsRebuild`, `NeedsRebuild`, `IsBusy`, `IsStaleResume` read it instead of the message's prefix, which stays)

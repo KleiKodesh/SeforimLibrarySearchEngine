@@ -1,6 +1,6 @@
 //! The tests of `seforim_engine::search::snippets::from_positions`, over the public API.
 
-use seforim_engine::{HitLines, IndexOptions, LineDoc, LineIndex, SearchPaths, SearchRequest, WordWindow};
+use seforim_engine::{Highlighter, HitLines, IndexOptions, LineDoc, LineIndex, MatchMode, SearchPaths, SearchRequest, WordWindow};
 
 const W: [&str; 6] = [
     "\u{05E9}\u{05DC}\u{05D5}\u{05DD}",
@@ -117,7 +117,12 @@ fn check(options: IndexOptions, seed: u64) {
         b.session.force_positions(true);
         assert!(b.session.locates_from_positions(), "{}", json.escape_unicode());
         let texts: Vec<&str> = a.hits.iter().map(|h| text_of(h.line_id)).collect();
+        // the text path again, from the matcher's saved bytes (same calls, same term ids)
+        let bytes = b.session.save_matcher().unwrap();
+        let mut saved = Highlighter::open(&bytes, request.context_words, MatchMode::BestWindow).unwrap();
+        let mut highlight = |texts: &[&str]| saved.highlight(&texts.iter().map(|&t| (t, None)).collect::<Vec<_>>()).unwrap();
         let old = a.session.locate_many(&texts);
+        assert_eq!(old, highlight(&texts), "saved {}", json.escape_unicode());
         let one: Vec<[(u64, &str); 1]> = b.hits.iter().map(|h| [(h.line_id, text_of(h.line_id))]).collect();
         let items: Vec<HitLines<'_>> =
             one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
@@ -144,6 +149,7 @@ fn check(options: IndexOptions, seed: u64) {
             .collect();
         let refs: Vec<&str> = joined.iter().map(|s| s.as_str()).collect();
         let old = a.session.locate_many(&refs);
+        assert_eq!(old, highlight(&refs), "saved, widened {}", json.escape_unicode());
         let items: Vec<HitLines<'_>> =
             around.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: l }).collect();
         let new = b.session.locate_lines(&items);
@@ -152,6 +158,7 @@ fn check(options: IndexOptions, seed: u64) {
         let items: Vec<HitLines<'_>> = around.iter().map(|l| HitLines { hit: None, lines: l }).collect();
         assert_eq!(old, b.session.locate_lines(&items), "by id {}", json.escape_unicode());
         assert_eq!(a.session.all_terms(), b.session.all_terms());
+        assert_eq!(a.session.all_terms(), saved.take_new_terms());
     }
     assert!(used > 500, "too few snippets to compare: {used}");
 }
@@ -740,4 +747,140 @@ fn window_terms_equal_located_marks() {
     // the prefixed form is its own term, before W1
     assert_eq!(words(&got[1]), vec![format!("\u{05D5}{}", W[0]), W[1].to_string()]);
     assert_eq!(got[2], None);
+}
+
+/// An index of `texts` (line ids from 1000), plain words.
+fn index_of(texts: &[String], positions: bool) -> (tempfile::TempDir, LineIndex) {
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for (i, text) in texts.iter().enumerate() {
+        let i = i as u64;
+        w.add(&LineDoc { line_id: 1000 + i, position: i, book_id: 1, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+    }
+    w.commit(None).unwrap();
+    (dir, index)
+}
+
+/// Among equally tight windows: the typed words in query order first, then
+/// typed words over an expansion's, then the earliest; against a brute force
+/// over every pair of words, for a search that reads no positions itself, one
+/// that decides by a distance and one in order; the window shown on the text and
+/// its marks are that one. The hits and their distances are the brute force's
+/// too. Catches a rule that keeps the earliest, one with the two preferences
+/// swapped, and one that changes which lines match.
+#[test]
+fn the_best_of_equally_tight_windows() {
+    let prefixed = format!("\u{05D5}{}", W[0]);
+    let pool = [W[0], prefixed.as_str(), W[1], W[5]];
+    let mut r = Lcg(31);
+    let texts: Vec<String> =
+        (0..600).map(|_| (0..2 + r.next(9)).map(|_| pool[r.next(4)]).collect::<Vec<_>>().join(" ")).collect();
+    let (_dir, index) = index_of(&texts, true);
+    let groups = format!(
+        "\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"context_words\":0,\"word_windows\":true",
+        W[0], W[1]
+    );
+    for (rule, limit, ordered) in [("", usize::MAX, false), (",\"max_word_distance\":1", 1, false), (",\"require_ordered\":true", usize::MAX, true)] {
+        let mut result = index.search(&serde_json::from_str::<SearchRequest>(&format!("{{{groups}{rule}}}")).unwrap()).unwrap();
+        // (span, penalty, left) of the best pair of each line
+        let mut want: Vec<(u64, (usize, u8, usize))> = Vec::new();
+        let mut moved = 0;
+        for (i, text) in texts.iter().enumerate() {
+            let words: Vec<&str> = text.split(' ').collect();
+            let mut pairs: Vec<(usize, u8, usize)> = Vec::new();
+            for (at, &a) in words.iter().enumerate().filter(|(_, &w)| w == W[0] || w == prefixed) {
+                for (to, _) in words.iter().enumerate().filter(|(_, &w)| w == W[1]) {
+                    let (reversed, inexact) = (to < at, a != W[0]);
+                    if (ordered && reversed) || at.abs_diff(to) - 1 > limit {
+                        continue;
+                    }
+                    // a prefixed form is no typed word: it has no order
+                    pairs.push((at.abs_diff(to), u8::from(inexact) + if reversed && !inexact { 2 } else { 0 }, at.min(to)));
+                }
+            }
+            let Some(&best) = pairs.iter().min() else { continue };
+            let earliest = pairs.iter().map(|&(span, _, left)| (span, left)).min().unwrap();
+            moved += usize::from(earliest.1 != best.2);
+            want.push((1000 + i as u64, best));
+        }
+        assert!(moved > 20, "too few lines where the earliest is not the best: {moved}");
+        assert_eq!(result.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), want.iter().map(|w| w.0).collect::<Vec<_>>(), "{rule}");
+        let windows = result.window_words(0, usize::MAX).unwrap();
+        for (&(id, (span, _, left)), (window, terms)) in want.iter().zip(windows) {
+            let text = &texts[(id - 1000) as usize];
+            let words: Vec<&str> = text.split(' ').collect();
+            assert_eq!((window.left as usize, window.right as usize), (left, left + span), "{rule} {}", text.escape_unicode());
+            let s = result.session.locate(text).unwrap();
+            assert_eq!(s.word_distance, span - 1);
+            let starts: Vec<usize> = words.iter().scan(0, |at, w| Some(std::mem::replace(at, *at + w.encode_utf16().count() + 1))).collect();
+            assert_eq!(s.start, starts[left], "{rule} {}", text.escape_unicode());
+            let all = result.session.all_terms();
+            let spelled = |ids: &[u32]| ids.iter().map(|&t| all[t as usize].as_str()).collect::<Vec<_>>();
+            assert_eq!(spelled(&terms), vec![words[left], words[left + span]]);
+            assert_eq!(spelled(&s.window_terms), vec![words[left], words[left + span]]);
+        }
+    }
+    // spans counted in characters (no positions): the earliest, as before
+    let (_dir, flat) = index_of(&[format!("{b} {a} {x} {a} {b}", a = W[0], b = W[1], x = W[5])], false);
+    let plain = format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"context_words\":0}}", W[0], W[1]);
+    let mut s = flat.search(&serde_json::from_str::<SearchRequest>(&plain).unwrap()).unwrap();
+    assert_eq!(s.session.locate(&format!("{b} {a} {x} {a} {b}", a = W[0], b = W[1], x = W[5])).unwrap().start, 0);
+}
+
+/// `window_words` gives each hit's window and its words from ONE read of its
+/// positions: none after a search that decided its hits by them, one a hit
+/// (of the asked page only) when no rule read them. Both equal the two calls it
+/// joins, `word_windows` and `try_window_terms` with no context, and the
+/// located snippet's own `window_terms`, whatever its context. Catches a
+/// second read, words of another hit after hits were dropped, and context
+/// words among the window's.
+#[test]
+fn a_window_and_its_words_come_from_one_read() {
+    let mut r = Lcg(77);
+    let texts: Vec<String> = (0..500)
+        .map(|_| {
+            let words = (0..1 + r.next(12)).map(|_| if r.next(6) == 0 { format!("\u{05D5}{}", W[r.next(6)]) } else { W[r.next(6)].to_string() });
+            words.collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    let (_dir, index) = index_of(&texts, true);
+    let (mut decided, mut on_demand) = (0, 0);
+    for json in requests().into_iter().filter(|r| !r.contains("context_words")) {
+        let base = &json[..json.len() - 1];
+        for context in [0, 8, 30] {
+            let request: SearchRequest =
+                serde_json::from_str(&format!("{base},\"context_words\":{context},\"word_windows\":true}}")).unwrap();
+            let label = format!("{}, context {context}", json.escape_unicode());
+            let mut s = index.search(&request).unwrap();
+            let n = s.hits.len();
+            let before = s.session.positions_read();
+            let page = s.window_words(n / 3, 5).unwrap();
+            assert_eq!(page.len(), n.saturating_sub(n / 3).min(5), "{label}");
+            if before == 0 {
+                assert_eq!(s.session.positions_read(), page.len(), "{label}: one read a hit");
+                on_demand += 1;
+            } else {
+                assert_eq!(s.session.positions_read(), before, "{label}: read again");
+                decided += 1;
+            }
+            let all = s.window_words(0, n).unwrap();
+            assert_eq!(page, all[n / 3..n / 3 + page.len()], "{label}");
+            let windows: Vec<WordWindow> = all.iter().map(|w| w.0).collect();
+            assert_eq!(windows, s.word_windows(0, n).unwrap(), "{label}");
+            let ids: Vec<u64> = s.hits.iter().map(|h| h.line_id).collect();
+            if context == 0 {
+                let terms = s.session.try_window_terms(&ids).unwrap();
+                for (w, t) in all.iter().zip(terms) {
+                    assert_eq!(w.1, t.unwrap().into_iter().map(|m| m.1).collect::<Vec<_>>(), "{label}");
+                }
+            }
+            let lines: Vec<&str> = ids.iter().map(|id| texts[(id - 1000) as usize].as_str()).collect();
+            for (w, snippet) in all.iter().zip(s.session.locate_many(&lines)) {
+                assert_eq!(w.1, snippet.unwrap().window_terms, "{label}");
+            }
+        }
+    }
+    assert!(decided > 5 && on_demand > 5, "{decided} decided, {on_demand} on demand");
 }

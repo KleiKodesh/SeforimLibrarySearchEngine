@@ -29,6 +29,7 @@ mod search {
     mod options;
     mod _regex;
     mod _same_section;
+    mod _saved_matcher;
     mod searcher;
     mod _wildcard;
     mod term_expansion {

@@ -797,6 +797,7 @@ class Snippet {
     required this.end,
     required this.flags,
     required this.marks,
+    this.windowTerms = const [],
     this.breakAt,
   });
 
@@ -820,6 +821,11 @@ class Snippet {
   final int flags;
   final List<SnippetMark> marks;
 
+  /// Term ids of the best window's own matched words, no context word, in
+  /// word order: what a relevance sort reads, whatever context is shown.
+  /// Empty for a line regex.
+  final List<int> windowTerms;
+
   bool get leadingEllipsis => flags & flagLeadingEllipsis != 0;
   bool get trailingEllipsis => flags & flagTrailingEllipsis != 0;
 
@@ -834,8 +840,10 @@ class Snippet {
     final markCount = d[at + 6];
     final marks = <SnippetMark>[
       for (var m = 0; m < markCount; m++)
-        SnippetMark(d[at + 7 + m * 3], d[at + 8 + m * 3], d[at + 9 + m * 3]),
+        SnippetMark(d[at + 8 + m * 3], d[at + 9 + m * 3], d[at + 10 + m * 3]),
     ];
+    final terms = at + 8 + markCount * 3;
+    final end = terms + d[at + 7];
     final s = Snippet(
       score: d[at] > _maxInt32 ? _maxInt32 : d[at],
       wordDistance: d[at + 1] > _maxInt32 ? _maxInt32 : d[at + 1],
@@ -844,9 +852,10 @@ class Snippet {
       end: d[at + 4],
       flags: d[at + 5],
       marks: marks,
+      windowTerms: d.sublist(terms, end),
       breakAt: breakAt,
     );
-    return (s, at + 7 + markCount * 3);
+    return (s, end);
   }
 }
 

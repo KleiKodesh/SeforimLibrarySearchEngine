@@ -29,7 +29,7 @@ use crate::search::_same_section::{self as same_section, DocSetQuery, SectionCol
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
 use crate::search::options::{GroupSpec, SearchOptions, SearchRequest, WalkOptionsSpec};
-use crate::search::snippets::session::{HitText, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable, WordWindow};
+use crate::search::snippets::session::{HitText, HitWindows, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable, WordWindow};
 use crate::search::order::{self, ResultsOrder};
 use crate::{Error, Result};
 
@@ -389,7 +389,7 @@ pub struct SearchResult {
     stream: Option<crate::search::searcher::streamed_hits::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`, decided during
     /// the search. None: not asked, or read on demand (`pending_windows`).
-    windows: Option<Vec<WordWindow>>,
+    windows: Option<HitWindows>,
     /// `SearchRequest::word_windows` of a search no rule of which needs the
     /// positions (`SearchPaths::windows_on_demand`): the hits pass as they
     /// come, and [`word_windows`](Self::word_windows) reads the positions of
@@ -605,7 +605,7 @@ impl SearchResult {
         let mut r = SearchResult::new(Vec::new(), session);
         r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, stop, idle: 0 });
         if windows {
-            r.windows = Some(Vec::new());
+            r.windows = Some(HitWindows::default());
         }
         if relevance {
             r.scores = Some(Vec::new());
@@ -681,8 +681,8 @@ impl SearchResult {
     fn append(&mut self, batch: crate::search::searcher::streamed_hits::Batch) {
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {
-                Some(w) => all.extend_from_slice(w),
-                None => all.extend(std::iter::repeat(WordWindow::NONE).take(batch.hits.len())),
+                Some(w) => all.append(w),
+                None => all.push_none(batch.hits.len()),
             }
         }
         self.hits.extend_from_slice(&batch.hits);
@@ -785,17 +785,37 @@ impl SearchResult {
     /// read here, each call anew (nothing kept): the same windows.
     pub fn word_windows(&mut self, offset: usize, count: usize) -> Result<Vec<WordWindow>> {
         if let Some(w) = &self.windows {
-            return Ok(if offset < w.len() { w[offset..offset.saturating_add(count).min(w.len())].to_vec() } else { Vec::new() });
+            let end = offset.saturating_add(count).min(w.len());
+            return Ok(w.windows().get(offset..end).unwrap_or_default().to_vec());
         }
-        let Some(filter) = self.pending_windows.as_mut() else { return Ok(Vec::new()) };
+        Ok(self.read_windows(offset, count)?.windows().to_vec())
+    }
+
+    /// [`word_windows`](Self::word_windows), each with the term ids of its
+    /// window's own matched words (`Snippet::window_terms`; no context word
+    /// whatever the session's context; empty for [`WordWindow::NONE`]):
+    /// both from one read of the hit's positions, during the search or here.
+    pub fn window_words(&mut self, offset: usize, count: usize) -> Result<Vec<(WordWindow, Vec<u32>)>> {
+        let read = match &self.windows {
+            Some(w) => w.pick(offset..offset.saturating_add(count).min(w.len())),
+            None => self.read_windows(offset, count)?,
+        };
+        let session = &mut self.session;
+        Ok(read.windows().iter().enumerate().map(|(i, &w)| (w, session.window_term_ids(w, read.words_of(i)))).collect())
+    }
+
+    /// The windows and words of hits `[offset, offset + count)` read from
+    /// their positions now (`pending_windows`; else none).
+    fn read_windows(&mut self, offset: usize, count: usize) -> Result<HitWindows> {
+        let Some(filter) = self.pending_windows.as_mut() else { return Ok(HitWindows::default()) };
         let end = offset.saturating_add(count).min(self.hits.len());
         let docs = match self.session.positions.as_ref().and_then(|p| p.hit_docs.get(offset..end)) {
             Some(d) if !d.is_empty() => d,
-            _ => return Ok(Vec::new()),
+            _ => return Ok(HitWindows::default()),
         };
         let crossing: Vec<bool> = self.hits[offset..end].iter().map(|h| h.next_line_id.is_some()).collect();
         // every hit passed already: the decision only finds its window
-        Ok(filter.passes(docs, &crossing)?.into_iter().map(|w| w.unwrap_or(WordWindow::NONE)).collect())
+        Ok(filter.passes(docs, &crossing)?.1)
     }
 
     /// See [`SnippetSession::try_finish_windows`].
@@ -825,7 +845,7 @@ impl SearchResult {
             *sc = keep.iter().map(|&i| sc[i]).collect();
         }
         if let Some(w) = self.windows.as_mut() {
-            *w = keep.iter().map(|&i| w[i]).collect();
+            *w = w.pick(keep.iter().copied());
         }
         if let Some(p) = self.session.positions.as_mut() {
             if p.hit_docs.len() == n {
@@ -3455,6 +3475,15 @@ impl LineIndex {
                 *slot = terms.clone();
             }
         }
+        // each slot's words as typed (they choose among equally tight windows)
+        let mut typed: Vec<Vec<String>> = (0..group_terms.len())
+            .map(|k| request.groups.get(main_slot_ids.as_ref().map_or(k, |ids| ids[k])).map_or_else(Vec::new, GroupSpec::typed_words))
+            .collect();
+        if partial || section {
+            // the groups dropped below
+            let mut terms = group_terms.iter();
+            typed.retain(|_| !terms.next().unwrap().is_empty());
+        }
         let main_ok = if group_terms.is_empty() {
             false
         } else if let Some(min) = partial_min {
@@ -3474,7 +3503,7 @@ impl LineIndex {
         };
         if main_ok {
             session.matchers.push(Matcher {
-                prepared: PreparedQueryGroups::from_groups(&group_terms),
+                prepared: PreparedQueryGroups::from_groups(&group_terms).with_typed(&typed),
                 original_group_count: session.original_group_count,
                 require_ordered: session.require_ordered,
                 max_word_distance: session.max_word_distance,
@@ -3501,7 +3530,8 @@ impl LineIndex {
                 let gaps = own_gaps.clone().unwrap_or_else(|| vec![0; terms.len().saturating_sub(1)]);
                 session.matchers.push(Matcher {
                     original_group_count: terms.len(),
-                    prepared: PreparedQueryGroups::from_groups(&terms),
+                    prepared: PreparedQueryGroups::from_groups(&terms)
+                        .with_typed(&groups.iter().map(GroupSpec::typed_words).collect::<Vec<_>>()),
                     require_ordered: true,
                     max_word_distance: 0,
                     min_groups: 0,
@@ -4146,6 +4176,7 @@ impl LineIndex {
         let positions = session.positions.as_ref()?;
         let mut locator = SnippetWindowLocator::new(0);
         locator.set_word_span(true);
+        locator.set_window_terms(session.word_windows);
         Some(crate::search::searcher::streamed_hits::HitFilter {
             matchers: session.matchers.clone(),
             negative: session.negative.clone(),
@@ -4325,7 +4356,7 @@ use std::sync::Arc;
 use crate::search::_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::search::snippets::from_positions::{DocKey, PositionSource};
 use crate::search::searcher::{CancelToken, OrderGroup, PlacedHit, PlacedSegmentCollector};
-use crate::search::snippets::session::{decide_tokenized, Matcher, NegativeFilter, TermMaps, WordWindow};
+use crate::search::snippets::session::{decide_tokenized, HitWindows, Matcher, NegativeFilter, TermMaps};
 use crate::{Error, Result};
 
 /// Hits in the first chunk of a list already collected (its first places are
@@ -4367,9 +4398,9 @@ pub(crate) struct Batch {
     pub hits: Vec<PlacedHit>,
     pub docs: Vec<(u64, u32, DocId)>,
     pub scores: Option<Vec<Score>>,
-    /// Each hit's word-level descriptor (`SearchRequest::word_windows`),
-    /// aligned with `hits`; None: not asked.
-    pub windows: Option<Vec<WordWindow>>,
+    /// Each hit's word-level descriptor and its words
+    /// (`SearchRequest::word_windows`), aligned with `hits`; None: not asked.
+    pub windows: Option<HitWindows>,
 }
 
 impl Batch {
@@ -4884,9 +4915,10 @@ pub(crate) struct HitFilter {
 }
 
 impl HitFilter {
-    /// Whether each of `docs` passes, from its positions alone, with its
-    /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
-    pub(crate) fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
+    /// Whether each of `docs` passes, from its positions alone, and (with
+    /// `windows`) each one's word-level descriptor and words, from the same
+    /// read (none for a cross-line pair or a doc that does not pass).
+    pub(crate) fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<(Vec<bool>, HitWindows)> {
         // a cross-line pair's positions are read only for a text-level
         // negative (the cross-line pass applied the query-level ones)
         let cross_negatives = self.negative.iter().any(|n| !n.required);
@@ -4899,8 +4931,10 @@ impl HitFilter {
         };
         let maps = TermMaps { matchers: &self.source.matcher_maps, negatives: &self.source.negative_maps };
         let mut out = Vec::with_capacity(docs.len());
+        let mut kept = HitWindows::default();
         for (i, o) in occurrences.iter().enumerate() {
             if crossing[i] {
+                kept.push_none(usize::from(self.windows));
                 // a cross-line pair the cross-line pass already decided on
                 // the joined positions (`next_line_id`): it passes across,
                 // unless a text-level negative (a distance / order rule
@@ -4909,18 +4943,25 @@ impl HitFilter {
                     self.locator.tokenize_occurrences(o);
                     let line_marked = marked.as_ref().is_none_or(|m| m[i]);
                     if crate::search::snippets::session::excluded_tokenized(&self.negative, &mut self.locator, line_marked, maps) {
-                        out.push(None);
+                        out.push(false);
                         continue;
                     }
                 }
-                out.push(Some(WordWindow::NONE));
+                out.push(true);
                 continue;
             }
             self.locator.tokenize_occurrences(o);
             let line_marked = marked.as_ref().is_none_or(|m| m[i]);
-            out.push(decide_tokenized(&self.matchers, &self.negative, &mut self.locator, line_marked, maps));
+            let decided = decide_tokenized(&self.matchers, &self.negative, &mut self.locator, line_marked, maps);
+            out.push(decided.is_some());
+            if self.windows {
+                match decided {
+                    Some(w) if w.is_some() => kept.push(w, self.locator.last_window_terms()),
+                    _ => kept.push_none(1),
+                }
+            }
         }
-        Ok(out)
+        Ok((out, kept))
     }
 }
 
@@ -4951,8 +4992,7 @@ pub(crate) fn produce(
             candidates += batch.hits.len();
             if let Some(f) = filter.as_mut().filter(|_| !batch.hits.is_empty()) {
                 let crossing: Vec<bool> = batch.hits.iter().map(|h| h.next_line_id.is_some()).collect();
-                let decided = f.passes(&batch.docs, &crossing)?;
-                let pass: Vec<bool> = decided.iter().map(Option::is_some).collect();
+                let (pass, windows) = f.passes(&batch.docs, &crossing)?;
                 let mut keep = pass.iter();
                 batch.hits.retain(|_| *keep.next().unwrap());
                 let mut keep = pass.iter();
@@ -4962,7 +5002,8 @@ pub(crate) fn produce(
                     s.retain(|_| *keep.next().unwrap());
                 }
                 if f.windows {
-                    batch.windows = Some(decided.into_iter().flatten().collect());
+                    let all = pass.iter().all(|&p| p);
+                    batch.windows = Some(if all { windows } else { windows.pick((0..pass.len()).filter(|&i| pass[i])) });
                 }
             }
             let mut done = done;

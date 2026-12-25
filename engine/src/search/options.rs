@@ -1760,6 +1760,27 @@ pub enum GroupSpec {
     Capped { group: Box<GroupSpec>, cap: usize },
 }
 
+impl GroupSpec {
+    /// The slot's words as typed, without their signs: a term equal to one is
+    /// a typed word, any other came from an expansion
+    /// ([`PreparedQueryGroups::with_typed`](crate::PreparedQueryGroups::with_typed)).
+    /// None for a pattern with a sign inside, a regex, a dictionary form and
+    /// a word that cannot be found.
+    pub(crate) fn typed_words(&self) -> Vec<String> {
+        match self {
+            GroupSpec::Word { word, .. } | GroupSpec::Grammar { word, .. } | GroupSpec::Fuzzy { word, .. } => vec![word.clone()],
+            GroupSpec::Substring { fragment } => vec![fragment.clone()],
+            GroupSpec::Wildcard { pattern, .. } => {
+                let word = pattern.trim_matches('*');
+                if word.contains(['*', '?']) { Vec::new() } else { vec![word.to_string()] }
+            }
+            GroupSpec::Any { alternatives } => alternatives.iter().flat_map(GroupSpec::typed_words).collect(),
+            GroupSpec::Capped { group, .. } => group.typed_words(),
+            GroupSpec::Unindexed { .. } | GroupSpec::Regex { .. } | GroupSpec::Unmarked { .. } | GroupSpec::Lexical { .. } => Vec::new(),
+        }
+    }
+}
+
 /// Serializable mirror of [`crate::TypoMode`]: which typo behaviour
 /// `spelling_errors` uses. JSON `"edit_roots"` (default) / `"sampled_list"`
 /// (old name `"otzaria"`) / `"full_edit1"`.

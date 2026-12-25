@@ -369,6 +369,7 @@ fn slots_found(pass: &Pass<'_, '_>, ways: &mut Vec<Option<Way>>, boundary: &mut 
     let (ix, searcher, columns, input) = (pass.ix, pass.searcher, pass.columns, pass.input);
     let mut locator = SnippetWindowLocator::new(0);
     locator.set_word_span(true);
+    locator.set_window_terms(false);
     let mut found = Found::new();
     if ways.len() < input.matchers.len() {
         ways.resize_with(input.matchers.len(), || None);

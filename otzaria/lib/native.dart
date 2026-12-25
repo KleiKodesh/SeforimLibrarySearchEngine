@@ -30,9 +30,13 @@ enum EngineErrorKind {
   passing,
 
   /// The index's files are missing or corrupted: build it again.
-  damaged;
+  damaged,
 
-  /// The kind of the C ABI's value (1..7; anything else: [other]).
+  /// A saved matcher's bytes (`Highlighter.open`) are damaged or of another
+  /// version: search again and save it anew.
+  savedMatcher;
+
+  /// The kind of the C ABI's value (1..8; anything else: [other]).
   static EngineErrorKind ofWire(int v) => v >= 1 && v <= values.length ? values[v - 1] : other;
 }
 
@@ -84,7 +88,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 96;
+const int seforimAbiVersion = 97;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -428,6 +432,34 @@ final class SeforimNative {
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchCount = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Void>),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>)>('se_search_count');
+
+  /// `se_search_window_words`: hits' windows with their words, from one read.
+  late final SeBuffer Function(Pointer<Void>, int, int) searchWindowWords = lib.lookupFunction<
+      SeBuffer Function(Pointer<Void>, Uint64, Uint64),
+      SeBuffer Function(Pointer<Void>, int, int)>('se_search_window_words');
+
+  /// `se_search_save_matcher`: a search's matcher as bytes ([bytesFree]); null on error.
+  late final Pointer<Uint8> Function(Pointer<Void>, Pointer<Size>) searchSaveMatcher = lib.lookupFunction<
+      Pointer<Uint8> Function(Pointer<Void>, Pointer<Size>),
+      Pointer<Uint8> Function(Pointer<Void>, Pointer<Size>)>('se_search_save_matcher');
+
+  /// `se_highlighter_open`: a saved matcher opened with no index; null on error.
+  late final Pointer<Void> Function(Pointer<Uint8>, int, int, int) highlighterOpen = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Uint32, Uint32),
+      Pointer<Void> Function(Pointer<Uint8>, int, int, int)>('se_highlighter_open');
+  late final SeBuffer Function(
+          Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Pointer<Pointer<Uint8>>, Pointer<Size>, int)
+      highlighterHighlight = lib.lookupFunction<
+          SeBuffer Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Pointer<Pointer<Uint8>>,
+              Pointer<Size>, Size),
+          SeBuffer Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Pointer<Pointer<Uint8>>,
+              Pointer<Size>, int)>('se_highlighter_highlight');
+  late final Pointer<Utf8> Function(Pointer<Void>) highlighterTakeNewTerms = lib.lookupFunction<
+      Pointer<Utf8> Function(Pointer<Void>), Pointer<Utf8> Function(Pointer<Void>)>('se_highlighter_take_new_terms');
+  late final void Function(Pointer<Void>) highlighterClose =
+      lib.lookupFunction<_CloseC, _CloseD>('se_highlighter_close');
+  late final NativeFinalizer highlighterCloseFinalizer =
+      NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_highlighter_close').cast());
 
   /// `se_index_first_values`: each key's first value of a u64 column; 0 = done, < 0 = error.
   late final int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint64>, int, Pointer<Uint64>) indexFirstValues =

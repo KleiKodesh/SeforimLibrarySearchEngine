@@ -66,6 +66,7 @@ namespace SeforimSearch.Demo
                 ("autocomplete (C ABI 64): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
                 ("line regex over the library (Otzaria's line kind): candidates the texts decide, counts, books", LineRegexTest),
                 ("find in texts (C ABI 71): the library search on texts with no index equals the indexed search", TextFinderTest),
+                ("highlighter (C ABI 97): the matcher saved, the index gone, the same snippets; a window and its words in one call; damaged bytes", HighlighterTest),
                 ("two processes (C ABI 70): update lock busy with its owner, freed when the process ends, reload if changed, read-only open", TwoProcessesTest),
                 ("index lifecycle (C ABI 83): close and wait for the merges, the no-merge open, the index format, the thread limit", IndexLifecycleTest),
                 ("count without hits, first values, issue #50 options (C ABI 86)", CountAndOptionsTest),

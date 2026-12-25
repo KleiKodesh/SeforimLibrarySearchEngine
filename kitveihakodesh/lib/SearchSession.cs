@@ -280,21 +280,9 @@ namespace KitveiHakodesh.Search
         public Snippet?[] LocatePairs(IReadOnlyList<string> texts, IReadOnlyList<string?> nextTexts)
         {
             int n = texts.Count;
-            var results = new Snippet?[n];
-            if (n == 0) return results;
-            uint[] data = WithPairs(texts, nextTexts, (p, l, np, nl) =>
-                Interop.TakeBuffer(NativeMethods.se_search_locate_pairs(_handle, p, l, np, nl, (UIntPtr)n)));
-            int at = 0;
-            for (int i = 0; i < n; i++)
-            {
-                uint kind = data[at++];
-                if (kind == 0) continue;
-                int? brk = kind == 2 ? (int?)data[at++] : null;
-                var s = Snippet.Read(data, ref at);
-                s.BreakAt = brk;
-                results[i] = s;
-            }
-            return results;
+            if (n == 0) return Array.Empty<Snippet?>();
+            return Snippet.ReadPairs(WithPairs(texts, nextTexts, (p, l, np, nl) =>
+                Interop.TakeBuffer(NativeMethods.se_search_locate_pairs(_handle, p, l, np, nl, (UIntPtr)n))), n);
         }
 
         /// <summary>
@@ -318,6 +306,40 @@ namespace KitveiHakodesh.Search
         }
 
         /// <summary>
+        /// <see cref="GetWordWindows"/>, each with its window's own matched words: term ids of this
+        /// session's table (<see cref="TakeNewTerms"/>) in word order, no context word whatever
+        /// <see cref="ContextWords"/> is (<see cref="Snippet.WindowTerms"/>); both come from one read
+        /// of the hit's positions. A <see cref="WordWindow.None"/> hit (a cross-line pair) has none.
+        /// </summary>
+        public (WordWindow Window, int[] Terms)[] GetWindowWords(long offset, int count)
+        {
+            if (count <= 0 || offset >= HitCount) return Array.Empty<(WordWindow, int[])>();
+            uint[] data = Interop.TakeBuffer(NativeMethods.se_search_window_words(_handle, (ulong)offset, (ulong)count));
+            var results = new List<(WordWindow, int[])>();
+            for (int at = 0; at < data.Length;)
+            {
+                var window = new WordWindow(data[at], data[at + 1], data[at + 2]);
+                int terms = (int)data[at + 3];
+                at += 4;
+                results.Add((window, Snippet.Ints(data, ref at, terms)));
+            }
+            return results.ToArray();
+        }
+
+        /// <summary>
+        /// This search's matcher as bytes: all that <see cref="Highlighter.Open"/> needs to locate and
+        /// mark the texts of its hits later, with no index and no new search. Whole as soon as the
+        /// search returned (a streamed one too). They hold a format version of their own: keep them
+        /// as long as the hits, and search again when a newer engine refuses them.
+        /// </summary>
+        public byte[] SaveMatcher()
+        {
+            UIntPtr len;
+            IntPtr bytes = NativeMethods.se_search_save_matcher(_handle, &len);
+            return Interop.TakeRawBytes(bytes, len);
+        }
+
+        /// <summary>
         /// Turns word-level descriptors plus the hits' texts into final snippets WITHOUT searching
         /// for the window again: only the context, the marks and the UTF-16 offsets are computed
         /// (the same snippet <see cref="LocatePairs"/> gives). A hit whose descriptor is
@@ -329,8 +351,7 @@ namespace KitveiHakodesh.Search
         {
             int n = texts.Count;
             if (windows.Count != n) throw new ArgumentException("one window per text");
-            var results = new Snippet?[n];
-            if (n == 0) return results;
+            if (n == 0) return Array.Empty<Snippet?>();
             var flat = new uint[3 * n];
             for (int i = 0; i < n; i++)
             {
@@ -338,22 +359,11 @@ namespace KitveiHakodesh.Search
                 flat[3 * i + 1] = windows[i].Left;
                 flat[3 * i + 2] = windows[i].Right;
             }
-            uint[] data = WithPairs(texts, nextTexts ?? new string?[n], (p, l, np, nl) =>
+            return Snippet.ReadPairs(WithPairs(texts, nextTexts ?? new string?[n], (p, l, np, nl) =>
             {
                 fixed (uint* w = flat)
                     return Interop.TakeBuffer(NativeMethods.se_search_finish_windows(_handle, w, p, l, np, nl, (UIntPtr)n));
-            });
-            int at = 0;
-            for (int i = 0; i < n; i++)
-            {
-                uint kind = data[at++];
-                if (kind == 0) continue;
-                int? brk = kind == 2 ? (int?)data[at++] : null;
-                var s = Snippet.Read(data, ref at);
-                s.BreakAt = brk;
-                results[i] = s;
-            }
-            return results;
+            }), n);
         }
 
         /// <summary><see cref="CountBatch"/> for hits given with their next line's text.</summary>
@@ -366,9 +376,9 @@ namespace KitveiHakodesh.Search
             return passed;
         }
 
-        private delegate T PairsCall<T>(IntPtr* texts, UIntPtr* lens, IntPtr* nextTexts, UIntPtr* nextLens);
+        internal delegate T PairsCall<T>(IntPtr* texts, UIntPtr* lens, IntPtr* nextTexts, UIntPtr* nextLens);
 
-        private static T WithPairs<T>(IReadOnlyList<string> texts, IReadOnlyList<string?> nextTexts, PairsCall<T> call)
+        internal static T WithPairs<T>(IReadOnlyList<string> texts, IReadOnlyList<string?> nextTexts, PairsCall<T> call)
         {
             if (nextTexts.Count != texts.Count) throw new ArgumentException("one next text (or null) per text");
             int n = nextTexts.Count;
@@ -514,7 +524,12 @@ namespace KitveiHakodesh.Search
         /// the concatenation of every call's result.</summary>
         public List<string> TakeNewTerms()
         {
-            var list = (List<object?>)Wire.Take(NativeMethods.se_search_take_new_terms(_handle))!;
+            return Terms(NativeMethods.se_search_take_new_terms(_handle));
+        }
+
+        internal static List<string> Terms(IntPtr wire)
+        {
+            var list = (List<object?>)Wire.Take(wire)!;
             var terms = new List<string>(list.Count);
             foreach (var o in list) terms.Add((string)o!);
             return terms;

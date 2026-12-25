@@ -24,6 +24,10 @@
 //! reused across calls with no per-call heap allocation; the descriptor it
 //! returns views that scratch. One locator per thread.
 //!
+//! An index with positions counts a window's span in words
+//! ([`SnippetWindowLocator::set_word_span`]); among windows equally tight in words
+//! the best is the one nearest to the query as typed (`pick_window`).
+//!
 //! Sections: [`query_groups`] (the prepared query: term -> group map),
 //! [`from_positions`] (snippets located from the index positions),
 //! [`session`] (a search's snippet session: [`SnippetSession`](session::SnippetSession),
@@ -55,10 +59,11 @@ const NO_TERM: u32 = u32::MAX;
 ///   the last at most `max_span` positions after the first.
 ///
 /// The located window is the TIGHTEST window (raw char span, ties = the
-/// earliest) that satisfies the rule, so the snippet always shows a valid
+/// earliest; or words, see [`SnippetWindowLocator::set_word_span`]) that
+/// satisfies the rule, so the snippet always shows a valid
 /// occurrence; marks are the tokens of every full occurrence (this rule)
 /// inside the expanded window (issue #4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Proximity {
     /// One limit per consecutive pair of groups (`group_count - 1` entries).
     Ordered { gaps: Vec<u32> },
@@ -247,6 +252,9 @@ pub struct SnippetDescriptor<'a> {
     /// triples, document order, length clipped to `snap_end`. A view over
     /// the locator's reused scratch: valid until its next `locate`.
     pub mark_ranges: &'a [usize],
+    /// The best window's own matched words, no context: their term ordinals
+    /// (see [`SnippetWindowLocator::last_window_terms`]). A view, as `mark_ranges`.
+    pub window_terms: &'a [u32],
 }
 
 impl SnippetDescriptor<'_> {
@@ -260,6 +268,7 @@ impl SnippetDescriptor<'_> {
         leading_ellipsis: false,
         trailing_ellipsis: false,
         mark_ranges: &[],
+        window_terms: &[],
     };
 
     /// The marks as (start, length, term ordinal).
@@ -314,6 +323,8 @@ pub struct SnippetWindowLocator {
     last_window: Option<(usize, usize)>,
     /// See [`force_window_positions`](Self::force_window_positions).
     forced_window: Option<(usize, usize)>,
+    /// See [`set_window_terms`](Self::set_window_terms).
+    window: WindowScratch,
 }
 
 impl Default for SnippetWindowLocator {
@@ -368,6 +379,7 @@ impl SnippetWindowLocator {
             word_span: false,
             last_window: None,
             forced_window: None,
+            window: WindowScratch { on: true, ..Default::default() },
         }
     }
 
@@ -381,7 +393,10 @@ impl SnippetWindowLocator {
 
     /// The tightest-window rule (issue #21). False (the default): FtsLib's
     /// rule, the window spanning the fewest UTF-16 units. True: the window
-    /// spanning the fewest WORD positions, the earliest on a tie: the rule an
+    /// spanning the fewest WORD positions; on a tie the one with the typed
+    /// words in query order, then the one of typed words only, then the
+    /// earliest (`pick_window`; no typed words known,
+    /// [`PreparedQueryGroups::with_typed`]: the earliest): the rule an
     /// index with positions applies during the search (from the postings,
     /// see [`tokenize_occurrences`](Self::tokenize_occurrences)), so a text
     /// located afterwards picks the same window. The two rules differ only
@@ -402,6 +417,24 @@ impl SnippetWindowLocator {
     /// turns into text offsets later, without searching for the window again.
     pub fn last_window_positions(&self) -> Option<(usize, usize)> {
         self.last_window
+    }
+
+    /// Whether the locate calls choose among equally tight windows and keep
+    /// the best one's words ([`last_window_terms`](Self::last_window_terms)).
+    /// On by default; off for a caller that only asks whether a line matches
+    /// (what matches, and at what distance, is the same).
+    pub fn set_window_terms(&mut self, on: bool) {
+        self.window.on = on;
+    }
+
+    /// The matched words of the last passing locate's best window, with no
+    /// context word: their term ordinals in word order (the words of one
+    /// position, a paired reading's, by ordinal, each once); in order or with a
+    /// proximity, the words of its occurrences only. The same from the text
+    /// and from the index positions. Empty: no match, or
+    /// [`set_window_terms`](Self::set_window_terms) off.
+    pub fn last_window_terms(&self) -> &[u32] {
+        &self.window.terms
     }
 
     /// Makes the NEXT locate call use this best window instead of searching
@@ -823,11 +856,13 @@ impl SnippetWindowLocator {
             word_span,
             last_window,
             forced_window,
+            window,
             ..
         } = self;
         let brk = *break_token;
         let forced = forced_window.take();
         *last_window = None;
+        window.terms.clear();
         let tokens = text_tokens.tokens();
         if tokens.is_empty() {
             return SnippetDescriptor::NO_MATCH;
@@ -871,15 +906,18 @@ impl SnippetWindowLocator {
         // within the distance (same tie rule), and only when none is within it
         // the tightest overall (the caller then drops it).
         let pos_limit = if max_word_distance == usize::MAX { usize::MAX } else { max_span };
+        // among equally tight windows (in words) the one nearest to the typed query
+        let pick = *word_span && window.on && prepared.has_typed();
         let ordered_best = if ordered {
-            ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, pos_limit)
+            ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, pos_limit, &mut window.ties(pick))
                 .or_else(|| {
                     if pos_limit == usize::MAX || drop_failing {
                         None
                     } else {
-                        ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, usize::MAX)
+                        ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, usize::MAX, &mut window.ties(pick))
                     }
                 })
+                .map(|w| pick_window(sub.0, sub.1, prepared, Some(&MarkRule::OrderedCover { max_span }), brk_s, marks, window, w))
                 .map(shift)
         } else {
             None
@@ -891,17 +929,21 @@ impl SnippetWindowLocator {
         let (i_left, i_right, score) = match ordered_best {
             Some(w) => w,
             None => {
-                let mut w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, pos_limit);
+                let mut w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, pos_limit, &mut window.ties(pick));
                 if w.2 == usize::MAX && pos_limit != usize::MAX && !drop_failing {
-                    w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, usize::MAX);
+                    w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, usize::MAX, &mut window.ties(pick));
                 }
-                shift(w)
+                if w.2 == usize::MAX {
+                    return SnippetDescriptor::NO_MATCH;
+                }
+                shift(pick_window(sub.0, sub.1, prepared, None, brk_s, marks, window, w))
             }
         };
-        if score == usize::MAX {
-            return SnippetDescriptor::NO_MATCH;
-        }
         *last_window = Some((tokens[i_left].position, tokens[i_right].position));
+        if window.on {
+            let rule = ordered_best.is_some().then_some(MarkRule::OrderedCover { max_span });
+            window.keep_terms(tokens, ordinals, prepared, rule.as_ref(), brk, marks, (i_left, i_right));
+        }
         // Words between the ends, by position (a paired reading's second
         // reading shares its first reading's position).
         let word_dist = (tokens[i_right].position - tokens[i_left].position).saturating_sub(denominator - 1);
@@ -935,6 +977,7 @@ impl SnippetWindowLocator {
                 leading_ellipsis: false,
                 trailing_ellipsis: false,
                 mark_ranges,
+                window_terms: &window.terms,
             };
         }
 
@@ -973,6 +1016,7 @@ impl SnippetWindowLocator {
             leading_ellipsis: snap_start > 0,
             trailing_ellipsis: snap_end < raw_len,
             mark_ranges,
+            window_terms: &window.terms,
         }
     }
 
@@ -1017,11 +1061,13 @@ impl SnippetWindowLocator {
             word_span,
             last_window,
             forced_window,
+            window,
             ..
         } = self;
         let brk = *break_token;
         let forced = forced_window.take();
         *last_window = None;
+        window.terms.clear();
         let tokens = text_tokens.tokens();
         if tokens.is_empty() {
             return SnippetDescriptor::NO_MATCH;
@@ -1037,20 +1083,29 @@ impl SnippetWindowLocator {
             },
             None => ((tokens, ordinals), 0, brk),
         };
+        // The rule of the marks: only the tokens of full occurrences (issue #4).
+        let rule = match proximity {
+            Proximity::Ordered { gaps } => MarkRule::Ordered(gaps),
+            Proximity::AnyOrder { max_span } => MarkRule::AnyOrder(*max_span as usize),
+        };
+        let pick = *word_span && window.on && prepared.has_typed();
         let found = match proximity {
-            Proximity::Ordered { gaps } => ordered_window(sub.0, sub.1, prepared, gaps, brk_s, scratch, *word_span),
-            Proximity::AnyOrder { max_span } => any_order_window(sub.0, sub.1, prepared, *max_span as usize, brk_s, scratch, *word_span),
+            Proximity::Ordered { gaps } => {
+                ordered_window(sub.0, sub.1, prepared, gaps, brk_s, scratch, *word_span, &mut window.ties(pick))
+            }
+            Proximity::AnyOrder { max_span } => {
+                any_order_window(sub.0, sub.1, prepared, *max_span as usize, brk_s, scratch, *word_span, &mut window.ties(pick))
+            }
         }
+        .map(|w| pick_window(sub.0, sub.1, prepared, Some(&rule), brk_s, marks, window, w))
         .map(|w| (w.0 + off, w.1 + off, w.2));
         let Some((i_left, i_right, score)) = found else {
             return SnippetDescriptor::NO_MATCH;
         };
         *last_window = Some((tokens[i_left].position, tokens[i_right].position));
-        // Marks: only the tokens of full occurrences (issue #4).
-        let rule = match proximity {
-            Proximity::Ordered { gaps } => MarkRule::Ordered(gaps),
-            Proximity::AnyOrder { max_span } => MarkRule::AnyOrder(*max_span as usize),
-        };
+        if window.on {
+            window.keep_terms(tokens, ordinals, prepared, Some(&rule), brk, marks, (i_left, i_right));
+        }
         if *match_mode == MatchMode::AllMatches {
             // every full occurrence in the text (issue #4 rule, whole text)
             let last = tokens.len() - 1;
@@ -1066,6 +1121,7 @@ impl SnippetWindowLocator {
                 leading_ellipsis: false,
                 trailing_ellipsis: false,
                 mark_ranges,
+                window_terms: &window.terms,
             };
         }
         let (snap_start, snap_end, s_idx, e_idx) =
@@ -1082,6 +1138,7 @@ impl SnippetWindowLocator {
             leading_ellipsis: snap_start > 0,
             trailing_ellipsis: snap_end < raw_len,
             mark_ranges,
+            window_terms: &window.terms,
         }
     }
 
@@ -1107,7 +1164,8 @@ fn forced_range(tokens: &[TextToken], ordinals: &[u32], (left, right): (usize, u
 /// A window's span for picking the tightest one: UTF-16 units from its
 /// first token's start to its last token's end (FtsLib's rule), or, with
 /// `word` (an index with positions, issue #21), word positions from its
-/// first to its last token. Ties keep the earliest window either way.
+/// first to its last token. Ties keep the earliest window, or with `word`
+/// the one [`pick_window`] chooses.
 #[inline]
 fn span_of(tokens: &[TextToken], l: usize, r: usize, word: bool) -> usize {
     if word {
@@ -1115,6 +1173,159 @@ fn span_of(tokens: &[TextToken], l: usize, r: usize, word: bool) -> usize {
     } else {
         tokens[r].utf16_end - tokens[l].utf16_start
     }
+}
+
+// ── Equally tight windows, and the best window's words ────────────────
+
+/// The locator's scratch for the best window's own words.
+#[derive(Default)]
+struct WindowScratch {
+    /// See [`SnippetWindowLocator::set_window_terms`].
+    on: bool,
+    /// The windows (token indices) as tight as the best one, in text order.
+    ties: Vec<(usize, usize)>,
+    /// Token indices of one window's matched words.
+    words: Vec<usize>,
+    /// See [`SnippetWindowLocator::last_window_terms`].
+    terms: Vec<u32>,
+}
+
+impl WindowScratch {
+    /// The list a window search fills when `pick` (else none is kept).
+    fn ties(&mut self, pick: bool) -> Option<&mut Vec<(usize, usize)>> {
+        self.ties.clear();
+        pick.then_some(&mut self.ties)
+    }
+
+    /// Keeps the terms of the best window `best`.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_terms(
+        &mut self,
+        tokens: &[TextToken],
+        ordinals: &[u32],
+        prepared: &PreparedQueryGroups,
+        rule: Option<&MarkRule<'_>>,
+        brk: Option<usize>,
+        marks: &mut MarkScratch,
+        best: (usize, usize),
+    ) {
+        window_words(tokens, ordinals, prepared, rule, brk, marks, best, &mut self.words);
+        self.terms.clear();
+        self.terms.extend(self.words.iter().map(|&t| ordinals[t]));
+    }
+}
+
+/// Offers the window `(l, r)` of `span` to a search that keeps the tightest,
+/// the first of equal ones; `ties`: every window as tight as the best, one
+/// per pair of end positions.
+#[inline(always)]
+fn offer(
+    best: &mut (usize, usize, usize),
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
+    tokens: &[TextToken],
+    (l, r, span): (usize, usize, usize),
+) {
+    if span > best.2 || span == usize::MAX {
+        return;
+    }
+    if span < best.2 {
+        *best = (l, r, span);
+        if let Some(ties) = ties {
+            ties.clear();
+            ties.push((l, r));
+        }
+    } else if let Some(ties) = ties {
+        let ends = |(l, r): (usize, usize)| (tokens[l].position, tokens[r].position);
+        if ties.last().is_none_or(|&w| ends(w) != ends((l, r))) {
+            ties.push((l, r));
+        }
+    }
+}
+
+/// The best of the equally tight windows a search left in `window.ties`
+/// (`best` when it kept none or one): first one with the typed words in query
+/// order, then one of typed words only, then the earliest. KitveiHakodesh's
+/// rule (its `SnippetWindowLocator.CollectWindowTerms`). Only the tied
+/// windows' own words are read, and only until one is both.
+#[allow(clippy::too_many_arguments)]
+fn pick_window(
+    tokens: &[TextToken],
+    ordinals: &[u32],
+    prepared: &PreparedQueryGroups,
+    rule: Option<&MarkRule<'_>>,
+    brk: Option<usize>,
+    marks: &mut MarkScratch,
+    window: &mut WindowScratch,
+    best: (usize, usize, usize),
+) -> (usize, usize, usize) {
+    let WindowScratch { ties, words, .. } = window;
+    if ties.len() < 2 {
+        return best;
+    }
+    let (mut chosen, mut least) = ((best.0, best.1), u8::MAX);
+    for &w in ties.iter() {
+        window_words(tokens, ordinals, prepared, rule, brk, marks, w, words);
+        let penalty = window_penalty(tokens, ordinals, prepared, words);
+        if penalty < least {
+            (chosen, least) = (w, penalty);
+            if penalty == 0 {
+                break;
+            }
+        }
+    }
+    (chosen.0, chosen.1, best.2)
+}
+
+/// 0 = `words` are typed words in query order; +1 with a word that is not a
+/// typed one (an expansion's); +2 when the typed words there do not occur in
+/// query order (as a subsequence). The words of one position (a paired
+/// reading) have no order between them.
+fn window_penalty(tokens: &[TextToken], ordinals: &[u32], prepared: &PreparedQueryGroups, words: &[usize]) -> u8 {
+    let typed = |t: usize| prepared.typed_group(ordinals[t] as usize);
+    let mut inexact = 0;
+    let mut left = 0u32; // bit g: a typed word of group g (g < 32) still to meet
+    for &t in words {
+        match typed(t) {
+            None => inexact = 1,
+            Some(g) if g < 32 => left |= 1 << g,
+            Some(_) => {}
+        }
+    }
+    for at in words.chunk_by(|&a, &b| tokens[a].position == tokens[b].position) {
+        while left != 0 && at.iter().any(|&t| typed(t) == Some(left.trailing_zeros() as usize)) {
+            left &= left - 1; // the next one in order
+        }
+    }
+    inexact + if left != 0 { 2 } else { 0 }
+}
+
+/// The token indices of the matched words of window `(l, r)` into `out`:
+/// every reading at its positions, by position then term ordinal, each term
+/// once a position (so the text and the index positions give the same list);
+/// with a `rule`, only the words of its full occurrences.
+#[allow(clippy::too_many_arguments)]
+fn window_words(
+    tokens: &[TextToken],
+    ordinals: &[u32],
+    prepared: &PreparedQueryGroups,
+    rule: Option<&MarkRule<'_>>,
+    brk: Option<usize>,
+    marks: &mut MarkScratch,
+    (mut l, mut r): (usize, usize),
+    out: &mut Vec<usize>,
+) {
+    while l > 0 && tokens[l - 1].position == tokens[l].position {
+        l -= 1;
+    }
+    while r + 1 < tokens.len() && tokens[r + 1].position == tokens[r].position {
+        r += 1;
+    }
+    let masked = rule.is_some_and(|rule| occurrence_marks(tokens, ordinals, prepared, rule, (l, r), (l, r), brk, marks));
+    out.clear();
+    out.extend((l..=r).filter(|&t| ordinals[t] != NO_TERM && (!masked || marks.mask[t - l])));
+    let key = |t: usize| (tokens[t].position, ordinals[t]);
+    out.sort_unstable_by_key(|&t| key(t));
+    out.dedup_by(|a, b| key(*a) == key(*b));
 }
 
 // ── Window finding ────────────────────────────────────────────────────
@@ -1135,6 +1346,7 @@ fn find_window(
     brk: Option<usize>,
     word: bool,
     max_pos_span: usize,
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
 ) -> (usize, usize, usize) {
     // Only windows within the position limit (word distance) compete.
     let within = |l: usize, r: usize| tokens[r].position - tokens[l].position <= max_pos_span;
@@ -1145,12 +1357,12 @@ fn find_window(
     group_count[..all_groups].fill(0);
 
     let mut covered = 0usize;
-    let (mut best_i_left, mut best_i_right, mut best_score) = (usize::MAX, usize::MAX, usize::MAX);
+    let mut best = (usize::MAX, usize::MAX, usize::MAX);
     let mut l = 0usize;
     let last_left_term = match brk {
         Some(b) => match (0..b.min(tokens.len())).rev().find(|&t| ordinals[t] != NO_TERM) {
             Some(t) => Some(t),
-            None => return (best_i_left, best_i_right, best_score),
+            None => return best,
         },
         None => None,
     };
@@ -1170,10 +1382,8 @@ fn find_window(
         while covered >= required {
             // Score in raw chars (used only for picking the tightest window).
             let span = span_of(tokens, l, r, word);
-            if brk.is_none() && span < best_score && within(l, r) {
-                best_score = span;
-                best_i_left = l;
-                best_i_right = r;
+            if brk.is_none() && span <= best.2 && within(l, r) {
+                offer(&mut best, ties, tokens, (l, r, span));
             }
             if ordinals[l] != NO_TERM {
                 for &lg in prepared.groups_at(ordinals[l] as usize) {
@@ -1191,16 +1401,14 @@ fn find_window(
             if r >= b && ordinals[r] != NO_TERM && l > 0 {
                 let x = if l - 1 < b { l - 1 } else { last };
                 let span = span_of(tokens, x, r, word);
-                if span < best_score && within(x, r) {
-                    best_score = span;
-                    best_i_left = x;
-                    best_i_right = r;
+                if span <= best.2 && within(x, r) {
+                    offer(&mut best, ties, tokens, (x, r, span));
                 }
             }
         }
     }
 
-    (best_i_left, best_i_right, best_score)
+    best
 }
 
 // ── Proximity windows ─────────────────────────────────────────────────
@@ -1286,6 +1494,7 @@ fn ordered_window(
     brk: Option<usize>,
     scratch: &mut ProximityScratch,
     word: bool,
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
 ) -> Option<(usize, usize, usize)> {
     let k = prepared.group_count();
     let ProximityScratch { chain, next, deque, .. } = scratch;
@@ -1322,17 +1531,14 @@ fn ordered_window(
         }
         std::mem::swap(chain, next);
     }
-    let mut best: Option<(usize, usize, usize)> = None;
+    let mut best = (usize::MAX, usize::MAX, usize::MAX);
     for &(end, start) in chain.iter() {
         if brk.is_some_and(|b| end < b) {
             continue;
         }
-        let span = span_of(tokens, start, end, word);
-        if best.is_none_or(|b| span < b.2) {
-            best = Some((start, end, span));
-        }
+        offer(&mut best, ties, tokens, (start, end, span_of(tokens, start, end, word)));
     }
-    best
+    (best.2 != usize::MAX).then_some(best)
 }
 
 /// Any-order proximity: the tightest (i_left, i_right, char span) window of
@@ -1349,6 +1555,7 @@ fn any_order_window(
     brk: Option<usize>,
     scratch: &mut ProximityScratch,
     word: bool,
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
 ) -> Option<(usize, usize, usize)> {
     let k = prepared.group_count();
     let groups_of = |t: usize| -> &[usize] {
@@ -1369,7 +1576,7 @@ fn any_order_window(
         })
     };
     if !shared {
-        return any_order_window_on(tokens, &groups_of, k, max_span, brk, scratch, word);
+        return any_order_window_on(tokens, &groups_of, k, max_span, brk, scratch, word, ties);
     }
     // The word rule with a paired reading among the matched words (two
     // readings at one position): one position fills one group, as on the
@@ -1395,7 +1602,10 @@ fn any_order_window(
         }
     }
     let mbrk = brk.map(|b| first.partition_point(|&t| t < b));
-    let (l, r, span) = any_order_window_on(&merged, &|t: usize| groups[t].as_slice(), k, max_span, mbrk, scratch, word)?;
+    let (l, r, span) = any_order_window_on(&merged, &|t: usize| groups[t].as_slice(), k, max_span, mbrk, scratch, word, ties)?;
+    if let Some(ties) = ties {
+        ties.iter_mut().for_each(|w| *w = (first[w.0], first[w.1]));
+    }
     Some((first[l], first[r], span))
 }
 
@@ -1409,6 +1619,7 @@ fn any_order_window_on<'g>(
     brk: Option<usize>,
     scratch: &mut ProximityScratch,
     word: bool,
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
 ) -> Option<(usize, usize, usize)> {
     // Cross-line (`brk`): a feasible window crosses the break when it holds
     // a term token on each line (k >= 2: a group can then move its token to
@@ -1424,7 +1635,7 @@ fn any_order_window_on<'g>(
     };
     scratch.reset_any_order(tokens.len(), k);
     let mut w = WindowCounts::default();
-    let mut best: Option<(usize, usize, usize)> = None;
+    let mut best = (usize::MAX, usize::MAX, usize::MAX);
     let mut l = 0usize;
     for r in 0..tokens.len() {
         let gs = groups_of(r);
@@ -1475,19 +1686,17 @@ fn any_order_window_on<'g>(
             }
             _ => l,
         };
-        let span = span_of(tokens, x, r, word);
-        if best.is_none_or(|b| span < b.2) {
-            best = Some((x, r, span));
-        }
+        offer(&mut best, ties, tokens, (x, r, span_of(tokens, x, r, word)));
     }
-    best
+    (best.2 != usize::MAX).then_some(best)
 }
 
 const FREE: usize = usize::MAX;
 
 /// FtsLib in order: the tightest (i_left, i_right, char span) window holding
 /// one token per group in query order, the slots in strictly increasing
-/// positions (a token in one slot), the earliest on a tie. The two readings
+/// positions (a token in one slot), the earliest on a tie (every tied one
+/// into `ties`). The two readings
 /// of a paired reading share one position (one word slot) and never chain,
 /// in both flavours and as Otzaria's positions: the rule reads positions
 /// only, the same on the text and on the index positions. Per group the
@@ -1496,6 +1705,7 @@ const FREE: usize = usize::MAX;
 /// ends on the next. None without one. `word` only picks the span measure
 /// (see [`span_of`]).
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn ordered_cover_window(
     tokens: &[TextToken],
     ordinals: &[u32],
@@ -1504,6 +1714,7 @@ fn ordered_cover_window(
     sc: &mut MarkScratch,
     word: bool,
     max_pos_span: usize,
+    ties: &mut Option<&mut Vec<(usize, usize)>>,
 ) -> Option<(usize, usize, usize)> {
     let k = prepared.group_count();
     let MarkScratch { last, starts, ends: pending, .. } = sc;
@@ -1511,7 +1722,7 @@ fn ordered_cover_window(
     last.resize(k, FREE);
     pending.clear();
     let mut at = usize::MAX; // the position whose chain starts are pending
-    let mut best: Option<(usize, usize, usize)> = None;
+    let mut best = (usize::MAX, usize::MAX, usize::MAX);
     for t in 0..tokens.len() {
         if ordinals[t] == NO_TERM {
             continue;
@@ -1544,9 +1755,8 @@ fn ordered_cover_window(
             }
             if g == k - 1 {
                 if brk.is_none_or(|b| t >= b) {
-                    let span = span_of(tokens, v, t, word);
-                    if best.is_none_or(|b| span < b.2) && tokens[t].position - tokens[v].position <= max_pos_span {
-                        best = Some((v, t, span));
+                    if tokens[t].position - tokens[v].position <= max_pos_span {
+                        offer(&mut best, ties, tokens, (v, t, span_of(tokens, v, t, word)));
                     }
                 }
             } else {
@@ -1554,7 +1764,7 @@ fn ordered_cover_window(
             }
         }
     }
-    best
+    (best.2 != usize::MAX).then_some(best)
 }
 
 // ── Window expansion ──────────────────────────────────────────────────
@@ -2373,6 +2583,14 @@ pub struct PreparedTerm {
     pub groups: Vec<usize>,
 }
 
+/// One term of a [`PreparedQueryGroups`] as plain data (see `PreparedQueryGroups::parts`).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PreparedTermParts {
+    pub(crate) term: String,
+    pub(crate) groups: Vec<usize>,
+    pub(crate) typed: Option<usize>,
+}
+
 /// Frozen term→group map for one query. Safe to share across threads.
 #[derive(Debug, Clone)]
 pub struct PreparedQueryGroups {
@@ -2396,6 +2614,9 @@ pub struct PreparedQueryGroups {
     groups_by_ordinal: Vec<Vec<usize>>,
     terms: Vec<String>,
     group_count: usize,
+    /// Per term ordinal, the first group it was typed in (see
+    /// [`with_typed`](Self::with_typed)); empty: no term is a typed word.
+    typed: Vec<Option<usize>>,
 }
 
 impl PreparedQueryGroups {
@@ -2518,7 +2739,98 @@ impl PreparedQueryGroups {
             groups_by_ordinal,
             terms,
             group_count,
+            typed: Vec::new(),
         }
+    }
+
+    /// Tells which terms are the query's words as typed: `words[g]` are group
+    /// g's (its alternatives'). A term equal to one of its own group's, nikud,
+    /// te'amim and quotes aside, is a typed word; any other term came from an
+    /// expansion. Read only to choose among equally tight windows
+    /// ([`SnippetWindowLocator::set_word_span`](crate::SnippetWindowLocator::set_word_span)).
+    pub fn with_typed<T: AsRef<str>>(mut self, words: &[Vec<T>]) -> PreparedQueryGroups {
+        let free = |c: char| {
+            use crate::tokenizer::character_classifier::{is_term_mark, is_term_quote};
+            is_term_mark(c) || is_term_quote(c)
+        };
+        let mut forms: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+        for (g, group) in words.iter().enumerate() {
+            for word in group {
+                // as the scanner writes it in a line; two words are no term
+                let mut scanned: Vec<String> = Vec::new();
+                crate::tokenizer::html_tokenizer::scan_with(word.as_ref(), false, |w, _| scanned.push(w.replace(free, "")));
+                if let [form] = scanned.as_slice() {
+                    if !form.is_empty() {
+                        forms.entry(form.clone()).or_default().push(g);
+                    }
+                }
+            }
+        }
+        let typed: Vec<Option<usize>> = self
+            .terms
+            .iter()
+            .zip(&self.groups_by_ordinal)
+            .map(|(term, groups)| {
+                let of = if term.contains(free) { forms.get(&term.replace(free, "")) } else { forms.get(term) };
+                of?.iter().copied().find(|g| groups.contains(g))
+            })
+            .collect();
+        self.typed = if typed.iter().any(Option::is_some) { typed } else { Vec::new() };
+        self
+    }
+
+    /// The first group the term was typed in, or None: an expansion's term
+    /// (see [`with_typed`](Self::with_typed)).
+    pub fn typed_group(&self, ordinal: usize) -> Option<usize> {
+        self.typed.get(ordinal).copied().flatten()
+    }
+
+    /// Some term is known to be a typed word.
+    pub fn has_typed(&self) -> bool {
+        !self.typed.is_empty()
+    }
+
+    /// The map as plain data (a saved matcher): per term ordinal its text,
+    /// its groups and the group it was typed in, then the group count.
+    pub(crate) fn parts(&self) -> (Vec<PreparedTermParts>, usize) {
+        let terms = (0..self.terms.len())
+            .map(|o| PreparedTermParts {
+                term: self.terms[o].clone(),
+                groups: self.groups_by_ordinal[o].clone(),
+                typed: self.typed_group(o),
+            })
+            .collect();
+        (terms, self.group_count)
+    }
+
+    /// [`parts`](Self::parts) read back; None when they are not a map this
+    /// type makes (a term twice, a group out of order or range, a group with
+    /// no term, which also bounds `group_count` by the data).
+    pub(crate) fn from_parts(terms: Vec<PreparedTermParts>, group_count: usize) -> Option<PreparedQueryGroups> {
+        let memberships: usize = terms.iter().map(|t| t.groups.len()).sum();
+        if group_count > memberships {
+            return None;
+        }
+        let mut held = vec![false; group_count];
+        let mut typed = Vec::with_capacity(terms.len());
+        let mut building = Vec::with_capacity(terms.len());
+        for t in terms {
+            if t.groups.is_empty() || !t.groups.windows(2).all(|w| w[0] < w[1]) || t.typed.is_some_and(|g| !t.groups.contains(&g)) {
+                return None;
+            }
+            for &g in &t.groups {
+                *held.get_mut(g)? = true;
+            }
+            typed.push(t.typed);
+            building.push((t.term, t.groups));
+        }
+        let count = building.len();
+        let mut map = Self::freeze(building, group_count);
+        if map.term_to_groups.len() != count || !held.iter().all(|&h| h) {
+            return None;
+        }
+        map.typed = if typed.iter().any(Option::is_some) { typed } else { Vec::new() };
+        Some(map)
     }
 
     /// Number of AND groups the sliding window must cover.
@@ -2617,6 +2929,11 @@ pub struct Snippet {
     /// in-line snippet, offsets into the line itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub break_at: Option<usize>,
+    /// The term ids of the best window's own matched words, no context word,
+    /// in word order (see `SnippetWindowLocator::last_window_terms`): what a
+    /// relevance sort reads, whatever context is shown. Empty for a line regex.
+    #[serde(default)]
+    pub window_terms: Vec<u32>,
 }
 
 impl Snippet {
@@ -2952,7 +3269,8 @@ pub(crate) fn excluded_tokenized(negative: &[NegativeFilter], locator: &mut Snip
 /// negatives and matchers, in-line only (issue #21, `crate::search::searcher::streamed_hits`).
 /// Whether a hit passes, decided on the tokens the locator holds (from the
 /// index positions), with its word-level descriptor: the first matcher that
-/// passes and its best window's word positions.
+/// passes and its best window's word positions (the window's words, as that
+/// matcher's term ordinals: `locator.last_window_terms()`).
 pub(crate) fn decide_tokenized(
     matchers: &[Matcher],
     negative: &[NegativeFilter],
@@ -2994,6 +3312,66 @@ impl WordWindow {
     /// False for [`WordWindow::NONE`].
     pub fn is_some(&self) -> bool {
         self.matcher != u32::MAX
+    }
+}
+
+/// The kept word-level descriptors of a run of hits, each with its window's
+/// own words (its matcher's term ordinals, `SnippetWindowLocator::last_window_terms`):
+/// both come from one read of the hit's positions. Memory per hit: 12 bytes of
+/// window, 8 of offset and 4 per matched word of the window (one or more per
+/// query word), only for a search with `SearchRequest::word_windows`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HitWindows {
+    windows: Vec<WordWindow>,
+    /// Where each hit's words end in `words`.
+    ends: Vec<usize>,
+    words: Vec<u32>,
+}
+
+impl HitWindows {
+    pub(crate) fn len(&self) -> usize {
+        self.windows.len()
+    }
+
+    pub(crate) fn push(&mut self, window: WordWindow, words: &[u32]) {
+        self.windows.push(window);
+        self.words.extend_from_slice(words);
+        self.ends.push(self.words.len());
+    }
+
+    /// `n` hits with no descriptor ([`WordWindow::NONE`]).
+    pub(crate) fn push_none(&mut self, n: usize) {
+        self.windows.resize(self.windows.len() + n, WordWindow::NONE);
+        self.ends.resize(self.ends.len() + n, self.words.len());
+    }
+
+    pub(crate) fn append(&mut self, other: &HitWindows) {
+        let base = self.words.len();
+        self.windows.extend_from_slice(&other.windows);
+        self.words.extend_from_slice(&other.words);
+        self.ends.extend(other.ends.iter().map(|e| base + e));
+    }
+
+    pub(crate) fn truncate(&mut self, n: usize) {
+        self.windows.truncate(n);
+        self.ends.truncate(n);
+        self.words.truncate(self.ends.last().copied().unwrap_or(0));
+    }
+
+    /// The hits at `at`, in that order.
+    pub(crate) fn pick(&self, at: impl Iterator<Item = usize>) -> HitWindows {
+        let mut out = HitWindows::default();
+        at.for_each(|i| out.push(self.windows[i], self.words_of(i)));
+        out
+    }
+
+    pub(crate) fn windows(&self) -> &[WordWindow] {
+        &self.windows
+    }
+
+    pub(crate) fn words_of(&self, i: usize) -> &[u32] {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.words[start..self.ends[i]]
     }
 }
 
@@ -3104,6 +3482,7 @@ impl SnippetSession {
                     marks,
                     flags: 0,
                     break_at: None,
+                    window_terms: Vec::new(),
                 })
             })
             .collect())
@@ -3580,9 +3959,18 @@ impl SnippetSession {
         self.run_many(&items, |m, n, l, t| locate_with(m, n, l, t).is_some())
     }
 
-    /// Matcher `i`'s snippet with its marks' term ordinals numbered as
-    /// search-wide term ids, the marks of unmarked-only terms dropped.
+    /// Matcher `i`'s snippet with its marks' and window words' term ordinals
+    /// numbered as search-wide term ids, those of unmarked-only terms dropped.
     fn number_marks(&mut self, i: usize, mut s: Snippet) -> Snippet {
+        self.number_terms(i, &mut s.marks, 3);
+        self.number_terms(i, &mut s.window_terms, 1);
+        s
+    }
+
+    /// Matcher `i`'s term ordinals at the end of each `stride` values of
+    /// `items` numbered as search-wide term ids, the entries of unmarked-only
+    /// terms dropped.
+    fn number_terms(&mut self, i: usize, items: &mut Vec<u32>, stride: usize) {
         let prepared = &self.matchers[i].prepared;
         let table = &mut self.terms;
         if table.mark_ids.len() <= i {
@@ -3593,26 +3981,34 @@ impl SnippetSession {
             ids.resize(prepared.term_count(), MARK_UNSET);
         }
         let mut dropped = false;
-        for m in s.marks.chunks_exact_mut(3) {
-            let ordinal = m[2] as usize;
+        for m in items.chunks_exact_mut(stride) {
+            let ordinal = m[stride - 1] as usize;
             if ids[ordinal] == MARK_UNSET {
                 let term = prepared.term_at(ordinal);
                 ids[ordinal] = if self.unmarked.contains(term) { MARK_DROPPED } else { table.id_of(term) };
             }
-            m[2] = ids[ordinal];
-            dropped |= m[2] == MARK_DROPPED;
+            m[stride - 1] = ids[ordinal];
+            dropped |= ids[ordinal] == MARK_DROPPED;
         }
         table.mark_ids[i] = ids;
         if dropped {
-            let mut kept = Vec::with_capacity(s.marks.len());
-            for m in s.marks.chunks_exact(3) {
-                if m[2] != MARK_DROPPED {
+            let mut kept = Vec::with_capacity(items.len());
+            for m in items.chunks_exact(stride) {
+                if m[stride - 1] != MARK_DROPPED {
                     kept.extend_from_slice(m);
                 }
             }
-            s.marks = kept;
+            *items = kept;
         }
-        s
+    }
+
+    /// A kept descriptor's words ([`HitWindows`]) as search-wide term ids.
+    pub(crate) fn window_term_ids(&mut self, window: WordWindow, words: &[u32]) -> Vec<u32> {
+        let mut ids = words.to_vec();
+        if window.is_some() {
+            self.number_terms(window.matcher as usize, &mut ids, 1);
+        }
+        ids
     }
 
     /// True when an exact count needs the hits' texts (see
@@ -3734,6 +4130,7 @@ impl SnippetSession {
             flags: (if d.leading_ellipsis { SNIPPET_FLAG_LEADING_ELLIPSIS } else { 0 })
                 | (if d.trailing_ellipsis { SNIPPET_FLAG_TRAILING_ELLIPSIS } else { 0 }),
             break_at: None,
+            window_terms: d.window_terms.to_vec(),
         })
     }
 

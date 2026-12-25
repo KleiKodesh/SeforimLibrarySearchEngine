@@ -47,6 +47,30 @@ void main() {
     expect(span == null || span.$1 <= span.$2, isTrue);
   }, skip: skip);
 
+  // Catches the request or the answer read wrongly on the way to the engine (the note's place,
+  // the window, a line with no such window); the cutting itself is the engine's own test
+  // (dev/engine-tests/units/semantic_lines.rs).
+  test('the passage of a hit: footnote in place, points kept, the window it was found in', () {
+    const before = 'דָּבָר טוֹב';
+    final long = [for (var n = 0; n < 300; n++) 'מִלָּה$n'].join(' ');
+    final passages = SemanticEngine.windowPassages([
+      (
+        row: '<b>$before</b><sup class="footnote-marker">1</sup>  אֶל־הָעָם<br>הזה',
+        notes: const [SemanticBookNote(7, before.length + 1, true, '<b>הֶעָרָה</b> קצרה')],
+        window: 0,
+      ),
+      (row: long, notes: const [], window: 0),
+      (row: long, notes: const [], window: 1),
+      (row: before, notes: const [], window: 3),
+    ]);
+    expect(passages[0], '$before 1 הֶעָרָה קצרה אֶל־הָעָם הזה');
+    expect(passages[1], startsWith('מִלָּה0 מִלָּה1 '));
+    expect(long, contains(passages[2]!));
+    expect(long.indexOf(passages[2]!), greaterThan(0));
+    expect(passages[3], isNull);
+    expect(SemanticEngine.windowPassages(const []), isEmpty);
+  }, skip: skip);
+
   test('errors carry the kind', () {
     expect(() => SemanticEngine.open('${vectors}_none'),
         throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'not_found')));

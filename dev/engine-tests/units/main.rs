@@ -43,6 +43,7 @@ mod search {
         mod word_variants;
     }
 }
+mod semantic_lines;
 mod throttle;
 mod unindexed_search;
 mod tokenizer {

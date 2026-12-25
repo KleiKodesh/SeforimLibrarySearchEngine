@@ -72,6 +72,13 @@ final class AsyncSemanticEngine {
   static Object? Function(WorkerObjects) _modelCheck(String dir, String? onnx, String? graph, String? text, int? c) =>
       (_) => SemanticEngine.modelCheck(dir, onnxRuntime: onnx, graph: graph, text: text, cancel: _borrowed(c));
 
+  /// [SemanticEngine.windowPassages] on [worker].
+  static Future<List<String?>> windowPassages(SearchWorker worker, List<SemanticWindowLine> lines) =>
+      worker.run(_windowPassages(lines));
+
+  static Object? Function(WorkerObjects) _windowPassages(List<SemanticWindowLine> lines) =>
+      (_) => SemanticEngine.windowPassages(lines);
+
   // -- the engine's calls --
 
   static Object? Function(WorkerObjects) _on(int id, Object? Function(SemanticEngine e) f) =>

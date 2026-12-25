@@ -53,6 +53,12 @@ namespace SeforimSearch.Demo
             Ok(SemanticEngine.CoveredBooksStamp(vectors) != null, "covered_books_stamp");
             var span = SemanticEngine.WindowSpan(lines[4].Text, 0);
             Ok(span == null || span.Value.Start <= span.Value.End, "window_span");
+            var passages = SemanticEngine.WindowPassages(new (string, IReadOnlyList<KitveiHakodesh.Search.HybridBookNote>?, byte)[]
+            {
+                ("<b>בְּרֵאשִׁית</b>  בָּרָא<br>אדם וחוה", new[] { new KitveiHakodesh.Search.HybridBookNote(7, 11, false, "הערת שוליים") }, 0),
+                ("שורה של חלון אחד בלבד בספר", null, 1),
+            });
+            Ok(passages.Count == 2 && passages[0] == "בְּרֵאשִׁיתהערת שוליים בָּרָא אדם וחוה" && passages[1] == null, "window_passages");
             Throws("not_found", () => SemanticEngine.Open(vectors + "_none"), "open of nothing");
 
             using (var engine = SemanticEngine.Open(vectors))

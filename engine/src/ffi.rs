@@ -874,6 +874,33 @@ pub unsafe extern "C" fn se_sss_window_span(text: *const u8, text_len: usize, wi
     })
 }
 
+#[derive(serde::Deserialize)]
+struct WindowOfLine {
+    row: String,
+    #[serde(default)]
+    notes: Vec<crate::semantic_lines::BookNote>,
+    #[serde(default)]
+    window: u8,
+}
+
+/// What to show for hits, the text of the window each was found in: `[{"row": the line's stored
+/// `line.content`, decoded, "notes": [its `line_note` rows, {"char_pos", "has_marker", "body"},
+/// `noteIndex` order], "window"}...]` → `[text | null, ...]`, one per line, without tags, points and
+/// accents kept (`semantic_lines::window_passage`: the notes placed and the line cut as the set's
+/// recipe does it); null for a window the line does not have.
+///
+/// # Safety
+/// `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_window_passages(request: *const u8, request_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let lines: Vec<WindowOfLine> = in_value(request, request_len)?;
+        let passages: Result<Vec<Option<String>>, String> =
+            lines.iter().map(|l| crate::semantic_lines::window_passage(&l.row, &l.notes, l.window)).collect();
+        out(&passages.map_err(Failure::Arg)?)
+    })
+}
+
 // ── An open engine ──────────────────────────────────────────────────────
 
 /// The library version the open set is for; -1 on error.

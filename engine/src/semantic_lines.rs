@@ -15,9 +15,12 @@
 //! Cost: the recipe reads the whole book (a line's section counts headings from the book's
 //! start, and a moved line may be anywhere in it): one read of each book a page's hits name,
 //! only while the set is behind the library.
+//!
+//! [`window_passage`]: what a card shows for a hit, the text of the window it was found in, cut
+//! by the same recipe.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use seforim_semantic::resolver::{
     book_id_of, BookSet, CandidateResolver, ResolveError, ResolvedLine, SearchFilters,
@@ -25,10 +28,13 @@ use seforim_semantic::resolver::{
 };
 use seforim_semantic::CancellationToken;
 
+use crate::tokenizer::character_classifier::{fold_presentation_form, is_attached_mark, is_hebrew_letter, is_word_mark};
+
 /// One `line_note` row of a book, as the host decoded it (`seforim_text::Note`).
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct BookNote {
-    /// `line.lineIndex` of the note's line.
+    /// `line.lineIndex` of the note's line (not read by [`window_passage`]: its notes are the row's).
+    #[serde(default)]
     pub line_index: i64,
     /// `line_note.charPos`, `None` when NULL.
     #[serde(default)]
@@ -65,6 +71,188 @@ pub fn first_window_keys(rows: &[String], notes: &[BookNote]) -> Result<Vec<Opti
         keys.resize(rows.len(), None);
     }
     Ok(keys)
+}
+
+/// The passage window `window` of a line was embedded from, as shown: the line's stored row
+/// (`line.content`, decoded) with its notes (`noteIndex` order) put back in place, normalised
+/// and cut by the recipe itself, with the points, accents, maqaf and the other marks the recipe
+/// drops before the model kept. `None` when the line has no such window (under 5 letters: none).
+///
+/// A line shorter than 20 characters is embedded with its neighbours; its passage is the line
+/// alone. The marks travel through the recipe on their letters ([`Carrier`]), and the passage is
+/// checked against the embedded text; if they differ the embedded text itself is returned, its
+/// letters right and its marks missing. Always missing, as the recipe has no place for them: a
+/// mark that does not follow a Hebrew letter directly (after a space, a digit or a tag) and
+/// entities other than spaces.
+pub fn window_passage(row: &str, notes: &[BookNote], window: u8) -> Result<Option<String>, String> {
+    let embedded = line_windows(row, notes)?;
+    let Some((at, embedded)) = embedded.into_iter().find(|((_, w), _)| *w == window) else {
+        return Ok(None);
+    };
+    let mut carrier = Carrier::new(row, notes);
+    let row = carrier.carry(row);
+    let notes: Vec<BookNote> = notes
+        .iter()
+        .map(|n| BookNote { body: carrier.carry(&n.body), ..n.clone() })
+        .collect();
+    let shown = line_windows(&row, &notes)?
+        .into_iter()
+        .find(|(place, _)| *place == at)
+        .map(|(_, text)| carrier.unpack(&text))
+        .filter(|(_, letters)| *letters == embedded)
+        .map(|(shown, _)| shown);
+    Ok(Some(shown.unwrap_or(embedded)))
+}
+
+/// Every window of one row alone: its (text line in the row, window) and embedded text.
+fn line_windows(row: &str, notes: &[BookNote]) -> Result<Vec<((u32, u8), String)>, String> {
+    let notes = notes.iter().map(|n| seforim_text::Note {
+        line_index: 0,
+        char_pos: n.char_pos,
+        has_marker: n.has_marker,
+        body: n.body.as_bytes().to_vec(),
+    });
+    let mut windows = Vec::new();
+    seforim_text::book_windows([row.as_bytes()], notes, |w| {
+        windows.push(((w.ordinal, w.window), w.text));
+    })
+    .map_err(|e| format!("line row: {}", e.0))?;
+    Ok(windows)
+}
+
+const PRIVATE_USE: std::ops::RangeInclusive<u32> = 0xE000..=0xF8FF;
+/// Private-use characters that stand for a letter; the rest stand for punctuation.
+const LETTER_CODES: std::ops::RangeInclusive<u32> = 0xE000..=0xF7FF;
+
+/// Takes marks through the recipe, which drops them: each letter with its marks is one
+/// private-use character for as long as the recipe runs, so it is counted, cut and spaced as
+/// the bare letter is. The marks themselves stay behind it (the recipe drops them), so a
+/// note's `charPos` still counts the same units. Punctuation the recipe drops or replaces only
+/// after cutting (maqaf, paseq, sof pasuq, nun hafukha, geresh, gershayim) travels the same way.
+struct Carrier {
+    /// Private-use characters the line itself has: not used.
+    taken: HashSet<char>,
+    codes: HashMap<String, char>,
+    /// Each code's shown text and what the recipe embeds for it.
+    texts: HashMap<char, (String, Option<char>)>,
+    next_letter: std::ops::RangeInclusive<u32>,
+    next_other: std::iter::Rev<std::ops::RangeInclusive<u32>>,
+}
+
+/// A letter in `<sup>` / `<sub>` inside a word: the recipe joins it to the word when it sees
+/// Hebrew letters around it, which it cannot when they are carried, so its tags are taken off.
+static HANGING_LETTER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    const LETTER: &str = r"[\u{05D0}-\u{05EA}\u{FB1D}-\u{FB4E}\u{E000}-\u{F7FF}]";
+    const BETWEEN: &str = r"(?:</?(?:b|i|em|strong|u|s|span|small|big|font|a)\b[^>]*>|[\u{0591}-\u{05BD}\u{05BF}\u{05C1}\u{05C2}\u{05C4}\u{05C5}\u{05C7}\u{0300}-\u{036F}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{FEFF}\u{FB1E}])*";
+    regex::Regex::new(&format!(
+        "(?i)({LETTER}{BETWEEN})(<su[pb]\\b[^>]*>)({BETWEEN}{LETTER}{BETWEEN})</su[pb]>({BETWEEN}{LETTER})"
+    ))
+    .expect("a valid pattern")
+});
+
+impl Carrier {
+    fn new(row: &str, notes: &[BookNote]) -> Self {
+        let private = |c: &char| PRIVATE_USE.contains(&u32::from(*c));
+        Self {
+            taken: row.chars().chain(notes.iter().flat_map(|n| n.body.chars())).filter(private).collect(),
+            codes: HashMap::new(),
+            texts: HashMap::new(),
+            next_letter: LETTER_CODES,
+            next_other: (LETTER_CODES.end() + 1..=*PRIVATE_USE.end()).rev(),
+        }
+    }
+
+    fn carry(&mut self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let punctuation = match c {
+                '\u{05BE}' | '\u{05C0}' | '\u{05C3}' | '\u{05C6}' => Some(None),
+                '\u{05F3}' => Some(Some('\'')),
+                '\u{05F4}' => Some(Some('"')),
+                _ => None,
+            };
+            if let Some(embedded) = punctuation {
+                out.push(self.code(c.to_string(), embedded).unwrap_or(c));
+                continue;
+            }
+            let Some(mut shown) = marked_letter(c) else {
+                out.push(c);
+                continue;
+            };
+            let mut marks = String::new();
+            while let Some(mark) = chars.next_if(|&m| is_word_mark(m)) {
+                marks.push(mark);
+                if is_attached_mark(mark) {
+                    shown.push(mark);
+                }
+            }
+            let letter = shown.chars().next();
+            let bare = shown.chars().nth(1).is_none();
+            out.push(if bare { c } else { self.code(shown, letter).unwrap_or(c) });
+            out.push_str(&marks);
+        }
+        loop {
+            let joined = HANGING_LETTER.replace_all(&out, |c: &regex::Captures<'_>| {
+                if c[2].to_ascii_lowercase().contains("footnote-marker") {
+                    c[0].to_string()
+                } else {
+                    [&c[1], &c[3], &c[4]].concat()
+                }
+            });
+            let joined = joined.into_owned();
+            if joined == out {
+                return out;
+            }
+            out = joined;
+        }
+    }
+
+    /// The character that stands for `shown`, `None` when a line uses them all up.
+    fn code(&mut self, shown: String, embedded: Option<char>) -> Option<char> {
+        if let Some(&code) = self.codes.get(&shown) {
+            return Some(code);
+        }
+        let code = loop {
+            let next = if embedded.is_some_and(is_hebrew_letter) { self.next_letter.next() } else { self.next_other.next() };
+            let code = char::from_u32(next?)?;
+            if !self.taken.contains(&code) {
+                break code;
+            }
+        };
+        self.codes.insert(shown.clone(), code);
+        self.texts.insert(code, (shown, embedded));
+        Some(code)
+    }
+
+    /// A carried window's text as shown, and as the recipe embeds it.
+    fn unpack(&self, text: &str) -> (String, String) {
+        let (mut shown, mut embedded) = (String::with_capacity(text.len() * 2), String::with_capacity(text.len()));
+        for c in text.chars() {
+            match self.texts.get(&c) {
+                Some((text, letter)) => {
+                    shown.push_str(text);
+                    embedded.extend(letter);
+                }
+                None => {
+                    shown.push(c);
+                    embedded.push(c);
+                }
+            }
+        }
+        // a dropped mark between two spaces leaves one space
+        (shown, embedded.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+}
+
+/// A Hebrew letter, or a presentation form of one letter as that letter and its marks.
+fn marked_letter(c: char) -> Option<String> {
+    if is_hebrew_letter(c) {
+        return Some(c.to_string());
+    }
+    let folded = fold_presentation_form(c)?;
+    let mut chars = folded.chars();
+    (chars.next().is_some_and(is_hebrew_letter) && chars.all(is_attached_mark)).then(|| folded.to_string())
 }
 
 /// Where each set line is in the current book: `lines[i]` (a set line index) whose key in the

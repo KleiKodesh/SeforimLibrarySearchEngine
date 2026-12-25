@@ -439,6 +439,7 @@ dependencies = [
  "rmp-serde",
  "seforim-engine",
  "seforim-semantic",
+ "seforim-text",
  "serde",
  "serde_json",
  "sha2",

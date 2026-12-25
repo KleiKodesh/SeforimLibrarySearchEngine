@@ -252,6 +252,9 @@ await session.close();                               // when the list closes
 - The library index stores no line text: a combined page asks for its window's full-text lines'
   texts (`needTexts`) and `SeforimLibrary` reads them from its `SeforimDataSource`
   (`lineTexts`); only the window's lines are read. Other hosts pass `texts:` themselves.
+- A result card: `AsyncSemanticEngine.windowPassages(worker, lines)` takes each hit's stored row, its
+  `line_note` rows and its `window` and gives the passage the hit was found in (footnotes in place,
+  no tags, points kept); show it, and pass it to `highlights`. The host never cuts a line itself.
 
 ### User documents (issue #44)
 

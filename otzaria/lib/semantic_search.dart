@@ -61,6 +61,8 @@ final class _Sss {
             'se_sss_covered_books_stamp'),
         windowSpan = n.lib.lookupFunction<_S Function(Pointer<Uint8>, Size, Uint8), _S Function(Pointer<Uint8>, int, int)>(
             'se_sss_window_span'),
+        windowPassages = n.lib.lookupFunction<_S Function(Pointer<Uint8>, Size), _S Function(Pointer<Uint8>, int)>(
+            'se_sss_window_passages'),
         libraryVersion = n.lib.lookupFunction<Int64 Function(_P), int Function(_P)>('se_sss_library_version'),
         info = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_info'),
         modelInfo = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_model_info'),
@@ -105,7 +107,7 @@ final class _Sss {
   final _P Function() cancelNew;
   final void Function(_P) cancel, cancelFree, close, updateCancel, updateFree;
   final _P Function(Pointer<Uint8>, int) open, updateStart;
-  final _S Function(Pointer<Uint8>, int) vectorsInfo, coveredBooksStamp, vectorsFormat;
+  final _S Function(Pointer<Uint8>, int) vectorsInfo, coveredBooksStamp, vectorsFormat, windowPassages;
   final _S Function(Pointer<Uint8>, int, _P) coverage, coveredBooks, modelCheck;
   final _S Function(_P, int) httpNext;
   final int Function(_P, int, int, Pointer<Uint8>, int) httpHead;
@@ -454,7 +456,7 @@ class SemanticModelCheck {
   final double norm;
 }
 
-/// One `line_note` row of a book, for [SemanticEngine.relocate].
+/// One `line_note` row of a book, for [SemanticEngine.relocate] and [SemanticEngine.windowPassages].
 class SemanticBookNote {
   const SemanticBookNote(this.lineIndex, this.charPos, this.hasMarker, this.body);
   final int lineIndex;
@@ -469,6 +471,10 @@ class SemanticBookNote {
   Map<String, Object?> toJson() =>
       {'line_index': lineIndex, 'char_pos': charPos, 'has_marker': hasMarker, 'body': body};
 }
+
+/// A hit's line for [SemanticEngine.windowPassages]: its stored row (`line.content`, decoded), its
+/// `line_note` rows (`noteIndex` order; their `lineIndex` is not read) and the hit's window.
+typedef SemanticWindowLine = ({String row, List<SemanticBookNote> notes, int window});
 
 /// A request an update asks the host to send (`hostHttp`).
 class SemanticHttpRequest {
@@ -761,6 +767,18 @@ final class SemanticEngine {
     if (v == null) return null;
     final m = _map(v);
     return ((m['start'] as num).toInt(), (m['end'] as num).toInt());
+  }
+
+  /// What to show for hits: for each line the text of the window its hit was found in, with the
+  /// footnotes in their places, no tags, points and accents kept; null for a window the line does
+  /// not have (a line too short to be embedded has none).
+  static List<String?> windowPassages(List<SemanticWindowLine> lines) {
+    if (lines.isEmpty) return const [];
+    final s = _Sss.instance;
+    final v = s.take(s.withJson([
+      for (final l in lines) {'row': l.row, 'notes': [for (final n in l.notes) n.toJson()], 'window': l.window},
+    ], s.windowPassages));
+    return [for (final text in v as List) text as String?];
   }
 
   int get libraryVersion {

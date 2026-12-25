@@ -778,6 +778,27 @@ namespace KitveiHakodesh.Search.Semantic
             return ((int)Sss.L(m["start"]), (int)Sss.L(m["end"]));
         }
 
+        /// <summary>What to show for hits: for each line the text of the window its hit was found in, with the
+        /// footnotes in their places, no tags, points and accents kept; null for a window the line does not
+        /// have (a line too short to be embedded has none). Row: the stored line.content, decoded; Notes: its
+        /// line_note rows in noteIndex order (their LineIndex is not read), or null.</summary>
+        public static List<string?> WindowPassages(IReadOnlyList<(string Row, IReadOnlyList<HybridBookNote>? Notes, byte Window)> lines)
+        {
+            var request = new List<object?>(lines.Count);
+            foreach (var line in lines)
+            {
+                var notes = new List<object?>();
+                foreach (var n in line.Notes ?? Array.Empty<HybridBookNote>())
+                    notes.Add(new Dictionary<string, object?>
+                    { ["char_pos"] = n.CharPos, ["has_marker"] = n.HasMarker, ["body"] = n.Body });
+                request.Add(new Dictionary<string, object?>
+                { ["row"] = line.Row ?? "", ["notes"] = notes, ["window"] = (long)line.Window });
+            }
+            var result = new List<string?>(lines.Count);
+            foreach (var v in Sss.List(Sss.WithRequest(request, (p, l) => SssNative.se_sss_window_passages(p, l)))) result.Add(v as string);
+            return result;
+        }
+
         public long LibraryVersion
         {
             get

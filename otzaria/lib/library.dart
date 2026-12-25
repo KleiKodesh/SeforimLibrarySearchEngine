@@ -18,6 +18,7 @@ import 'index_builder.dart';
 import 'note_ids.dart' show isVirtualId;
 import 'note_layout.dart' show LineNote, otzariaNoteLayout;
 import 'seforim_sql_db.dart' show SeforimSqlDb;
+import 'text_keys.dart';
 import 'user_documents.dart';
 import 'user_index.dart';
 
@@ -105,7 +106,14 @@ const int _firstChunk = 50;
 
 /// The most hits asked of the engine at once, the most taken over from it at
 /// once, and the most lines whose texts or sections are read at once.
-const int _maxPull = 65536, _maxHitsRead = 8192, _maxTextsRead = 4096;
+const int _maxPull = 65536, _maxHitsRead = 8192, _maxTextsRead = 1024;
+
+/// The most lines whose texts are read at once for [Grouping.identicalText], off
+/// this isolate: read in the order they are stored, the more the better.
+const int _maxKeysRead = 262144;
+
+/// The longest a grouping holds this isolate before it lets others run.
+const int _holdMs = 4;
 
 /// The time between two lists of a running search, past the first screen.
 const int _listEveryMs = 100;
@@ -118,11 +126,12 @@ final bool _timing = Platform.environment['SEFORIM_LIBRARY_TIMING'] == '1';
 /// seforim.db + its index, ready to search; optionally a user index of host
 /// documents beside it (issue #44).
 final class SeforimLibrary {
-  SeforimLibrary._(this.source, this.worker, this.indexDir, this._ownsSource);
+  SeforimLibrary._(this.source, this._opener, this.worker, this.indexDir, this._ownsSource);
 
   /// The host's database access (titles, refs, texts by line id).
   final SeforimDataSource source;
   final bool _ownsSource;
+  final SeforimDataSourceOpener _opener;
 
   /// The engine's worker isolate (low-level calls).
   final SearchWorker worker;
@@ -169,20 +178,24 @@ final class SeforimLibrary {
 
   /// Opens the index at [indexDir] on a worker isolate, reading the database
   /// through [source] (the host's own data layer), and reads the book titles
-  /// once (the result pages need them). [closeSource]: [close]
+  /// once (the result pages need them). [opener] opens the same database again
+  /// on another isolate (as for [buildOrUpdateIndex]): [Grouping.identicalText]
+  /// reads the hits' texts there, through at most four data sources of its own,
+  /// and closes them when the grouping ends. [closeSource]: [close]
   /// also closes [source]. [userIndexDir]: also opens (with
   /// [createUserIndex], creates) that user index and attaches it
   /// ([openUserIndex]). [warm]: the worker's index warms the pages a first
   /// search reads ([SearchWorker.spawn] `warm`).
   static Future<SeforimLibrary> open(String indexDir,
       {required SeforimDataSource source,
+      required SeforimDataSourceOpener opener,
       bool closeSource = false,
       String? userIndexDir,
       bool createUserIndex = false,
       String? nativePath,
       bool warm = true}) async {
     final worker = await SearchWorker.spawn(indexDir, nativePath: nativePath, warm: warm);
-    final lib = SeforimLibrary._(source, worker, indexDir, closeSource);
+    final lib = SeforimLibrary._(source, opener, worker, indexDir, closeSource);
     try {
       // lines of parts: every text given back is the line joined with its notes
       final info = await worker.info();
@@ -543,11 +556,13 @@ final class SeforimLibrary {
         return ResultList._(held, groups, show, maxRows > 0 && rows > maxRows ? maxRows : rows, complete);
       }
 
+      final readers = grouping == Grouping.identicalText ? run.readers = TextKeyReaders(_opener) : null;
       final sinceList = Stopwatch()..start();
       var shown = 0;
+      // each read until a screen of rows is shown, then from time to time
+      bool due() => shown < _firstChunk || sinceList.elapsedMilliseconds >= _listEveryMs;
       Future<void> arrived() async {
-        // each read until a screen of rows is shown, then from time to time
-        if (out.isPaused || (shown >= _firstChunk && sinceList.elapsedMilliseconds < _listEveryMs)) return;
+        if (out.isPaused || !due()) return;
         final l = list(false);
         if (l.length == shown) return;
         shown = l.length;
@@ -558,7 +573,13 @@ final class SeforimLibrary {
         await Future<void>.delayed(Duration.zero);
       }
 
-      run._show = () => groups == null ? arrived() : _group(run, held, groups, arrived);
+      run._show = () async {
+        if (groups == null) return arrived();
+        // no list due while the search runs: the hits wait for the next one, so
+        // the grouping does not hold the search up
+        if (search != null && !search.done.isCompleted && !due()) return;
+        await _group(run, held, groups, readers, arrived);
+      };
       if (search != null) {
         // what is held already (a joined search), at once
         await run.show();
@@ -581,6 +602,7 @@ final class SeforimLibrary {
       out.addError(run._ended ?? e, st);
     } finally {
       await run.leave();
+      await run.readers?.close();
       // the last to leave waits until nothing of the search runs
       if (search != null && search.listeners.isEmpty) await search.ended;
       _runs.remove(run);
@@ -706,21 +728,40 @@ final class SeforimLibrary {
   }
 
   /// Groups the hits of [held] not in [groups] yet (Otzaria's grouping, by the
-  /// host: grouping.dart), reading only their sections or texts.
-  Future<void> _group(_SearchRun run, _Held held, _Groups groups, Future<void> Function() arrived) async {
+  /// host: grouping.dart), reading only their sections, or with [readers] their
+  /// texts' keys: a screen of hits first, then ever more at once.
+  Future<void> _group(_SearchRun run, _Held held, _Groups groups, TextKeyReaders? readers,
+      Future<void> Function() arrived) async {
+    final sinceTurn = Stopwatch()..start();
     while (groups.grouped < held.lines.length) {
       if (_rowsRead case final reading?) await reading.future;
       run.check();
       final from = groups.grouped, left = held.lines.length - from;
-      final ids = [for (var i = 0; i < (left < _maxTextsRead ? left : _maxTextsRead); i++) held.lines[from + i]];
-      final bySection = groups.grouping == Grouping.sameSection;
-      final keys = bySection ? await _sectionsOf(ids) : await _textKeys(ids);
+      final most = readers == null ? _maxTextsRead : (from * 4).clamp(_firstChunk, _maxKeysRead);
+      final ids = Int64List(left < most ? left : most);
+      for (var i = 0; i < ids.length; i++) {
+        ids[i] = held.lines[from + i];
+      }
+      final List<List<int>> keys;
+      try {
+        keys = readers == null ? [await _sectionsOf(ids)] : await _textKeys(readers, ids);
+      } catch (_) {
+        run.check(); // its end closed the readers
+        rethrow;
+      }
       run.check();
-      for (final id in ids) {
-        final value = keys[id] ?? 0;
-        final (kind, key) = groupKey(groups.grouping,
-            lineId: id, tocEntryId: bySection ? value : 0, textKey: bySection ? 0 : value);
-        groups.add(kind == 2 ? null : key);
+      sinceTurn.reset();
+      for (final part in keys) {
+        for (var i = 0; i < part.length; i++) {
+          // as [groupKey]: without a section or a hash, a group of its own
+          groups.add(part[i] == 0 ? null : part[i]);
+          if (i & 1023 == 1023 && sinceTurn.elapsedMilliseconds >= _holdMs) {
+            await arrived();
+            await Future<void>.delayed(Duration.zero);
+            run.check();
+            sinceTurn.reset();
+          }
+        }
       }
       await arrived();
     }
@@ -834,9 +875,9 @@ final class SeforimLibrary {
     }
   }
 
-  /// The section of each line (user lines: their document and locator, e.g.
-  /// one PDF page).
-  Future<Map<int, int>> _sectionsOf(List<int> ids) async {
+  /// The section of each line, 0 without one (user lines: their document and
+  /// locator, e.g. one PDF page).
+  Future<List<int>> _sectionsOf(List<int> ids) async {
     final sections = <int, int>{};
     final lib = [for (final id in ids) if (!_isUser(id)) id];
     if (lib.isNotEmpty) sections.addAll(await source.sectionsOf(lib));
@@ -847,32 +888,34 @@ final class SeforimLibrary {
         if (src[id] case final x?) sections[id] = _userSectionKey(id, x.locator);
       }
     }
-    return sections;
+    return [for (final id in ids) sections[id] ?? 0];
   }
 
-  /// Each line's [lineDedupHash] (identical-text grouping): its text as the
-  /// source holds it (as Otzaria 7.6.2 hashed the line it indexed; a user
-  /// line's stored text; none: 0), read in chunks of 2048 for these lines
-  /// only; only the keys are kept.
-  Future<Map<int, int>> _textKeys(List<int> ids) async {
-    final out = <int, int>{};
-    for (var at = 0; at < ids.length; at += 2048) {
-      final chunk = ids.sublist(at, at + 2048 < ids.length ? at + 2048 : ids.length);
-      final user = [for (final id in chunk) if (_isUser(id)) id];
-      final lib = [for (final id in chunk) if (!_isUser(id)) id];
-      if (lib.isNotEmpty) {
-        for (final MapEntry(:key, :value) in (await source.lineTexts(lib)).entries) {
-          out[key] = lineDedupHash(value);
-        }
-      }
-      if (user.isNotEmpty) {
-        final t = await userLineTexts(user);
-        for (var i = 0; i < user.length; i++) {
-          if (t[i] case final x?) out[user[i]] = lineDedupHash(x);
+  /// Each line's [lineDedupHash] (identical-text grouping), in the order of
+  /// [ids], in one part or more: its text as the source holds it (as Otzaria
+  /// 7.6.2 hashed the line it indexed; a user line's stored text), 0 for none.
+  /// Only the keys come to this isolate, and the user lines' texts on their way.
+  Future<List<Int64List>> _textKeys(TextKeyReaders readers, Int64List ids) async {
+    final user = [for (var i = 0; i < ids.length; i++) if (_isUser(ids[i])) i];
+    if (user.isEmpty) return readers.ofLines(ids);
+    final lib = [for (var i = 0; i < ids.length; i++) if (!_isUser(ids[i])) i];
+    final out = Int64List(ids.length);
+    if (lib.isNotEmpty) {
+      var at = 0;
+      for (final part in await readers.ofLines(Int64List.fromList([for (final i in lib) ids[i]]))) {
+        for (final key in part) {
+          out[lib[at++]] = key;
         }
       }
     }
-    return out;
+    for (var from = 0; from < user.length; from += _maxTextsRead) {
+      final part = user.sublist(from, from + _maxTextsRead < user.length ? from + _maxTextsRead : user.length);
+      final keys = await readers.ofTexts(await userLineTexts([for (final i in part) ids[i]]));
+      for (var i = 0; i < part.length; i++) {
+        out[part[i]] = keys[i];
+      }
+    }
+    return [out];
   }
 
   /// The references of [ids] in [style]: the

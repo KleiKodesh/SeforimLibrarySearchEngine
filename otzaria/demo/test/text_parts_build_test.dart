@@ -116,7 +116,7 @@ void main() {
 
     final joined = _laid(1, 'alpha beta');
     expect(joined, contains(linePartBreak)); // the notes are parts of the line
-    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       expect((await lib.worker.info()).textParts, isTrue);
       // a note's word finds its line (no virtual notes line), the text is the laid-out one
@@ -166,7 +166,7 @@ void main() {
     final idx = '${tmp.path}/plain';
     final progress = await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, nativePath: native).toList();
     expect(progress.last.done, 10);
-    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       final gamma = await search(lib, 'gamma');
       expect([for (final h in gamma) h.lineId], [noteLineId(1, 0)]);
@@ -195,7 +195,7 @@ void main() {
             .toList();
     expect(again.first.stage, IndexBuildStage.updating);
     expect(again.last.stage, IndexBuildStage.done);
-    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(path), closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(path), opener: SeforimDb.opener(path), closeSource: true, nativePath: native);
     try {
       expect([for (final h in await search(lib, 'lambda')) h.lineId], [5]);
       expect(await search(lib, 'zeta'), isEmpty);

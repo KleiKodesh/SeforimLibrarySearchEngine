@@ -115,8 +115,11 @@ final class _Groups {
   final _first = _Ints(), _size = _Ints(), _chain = _Ints();
   final _sibling = _Ints(), _nextSibling = _Ints();
 
-  /// The group of each key met, while the hits are grouped.
-  var _byKey = <int, int>{};
+  /// The group of each key met, while the hits are grouped: many small maps by
+  /// the key's low bits, as one map of a million keys holds the isolate for
+  /// long each time it grows.
+  var _byKey = [for (var i = 0; i < _maps; i++) <int, int>{}];
+  static const _maps = 256;
 
   /// The hits grouped so far.
   var grouped = 0;
@@ -127,9 +130,10 @@ final class _Groups {
   /// The next hit, with its key (null: a group of its own).
   void add(int? key) {
     final hit = grouped++;
-    final g = key == null ? null : _byKey[key];
+    final groups = key == null ? null : _byKey[key & (_maps - 1)];
+    final g = groups?[key];
     if (g == null) {
-      if (key != null) _byKey[key] = length;
+      if (key != null) groups?[key] = length;
       _first.add(hit);
       _size.add(1);
       _chain.add(-1);
@@ -152,7 +156,7 @@ final class _Groups {
   }
 
   void seal() {
-    _byKey = const {};
+    _byKey = const [];
     for (final list in [_first, _size, _chain, _sibling, _nextSibling]) {
       list.seal();
     }
@@ -295,6 +299,9 @@ final class _SearchRun {
   _EngineSearch? _search;
   Object? _ended;
 
+  /// What reads the texts of its grouping, closed with it.
+  TextKeyReaders? readers;
+
   /// Groups and lists the hits held by now.
   Future<void> Function()? _show;
   var _showing = Future<void>.value();
@@ -316,7 +323,10 @@ final class _SearchRun {
     if (search != null && search.listeners.remove(this) && search.listeners.isEmpty && !search.done.isCompleted) {
       search.token.cancel();
     }
-    if (!_left.isCompleted && (_ended != null || (_cancel?.isCancelled ?? false))) _left.complete();
+    if (!_left.isCompleted && (_ended != null || (_cancel?.isCancelled ?? false))) {
+      _left.complete();
+      readers?.close();
+    }
     return _showing;
   }
 

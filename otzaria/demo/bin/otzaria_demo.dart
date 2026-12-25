@@ -461,7 +461,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
 /// `--runs` warm runs (default 5). One JSON line per run on stdout.
 Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String query) async {
   final openWatch = Stopwatch()..start();
-  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native'], warm: !o.containsKey('no-warm'));
+  final lib = await SeforimLibrary.open(dir, source: db, opener: SeforimDb.opener(db.path, zstdLib: o['zstd']), nativePath: o['native'], warm: !o.containsKey('no-warm'));
   final info = await lib.worker.info();
   stdout.writeln(jsonEncode({'open_ms': openWatch.elapsedMicroseconds / 1000}));
   try {
@@ -522,7 +522,7 @@ Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String qu
     index.close();
   }
   final pageSize = _int(o, 'page') ?? 50;
-  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native']);
+  final lib = await SeforimLibrary.open(dir, source: db, opener: SeforimDb.opener(db.path, zstdLib: o['zstd']), nativePath: o['native']);
   try {
     final request = _buildRequest(db, await lib.worker.info(), o, query);
     final list = await lib.search(request).last;

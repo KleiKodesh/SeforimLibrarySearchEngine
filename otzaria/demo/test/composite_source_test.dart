@@ -212,7 +212,7 @@ void main() {
     Future<List<SearchHit>> search(SeforimLibrary lib, String q) async =>
         (await searchRows(lib, SearchOptions(terms: ftsTerms(q)))).$2;
 
-    var lib = await SeforimLibrary.open(idx, source: opener(), closeSource: true, nativePath: native);
+    var lib = await SeforimLibrary.open(idx, source: opener(), opener: opener, closeSource: true, nativePath: native);
     try {
       final hits = await search(lib, 'omega');
       expect([for (final h in hits) h.lineId],
@@ -237,7 +237,7 @@ void main() {
     final again = await SeforimLibrary.buildOrUpdateIndex(opener, idx, nativePath: native).toList();
     expect(again.first.stage, IndexBuildStage.updating);
     expect(again.last.stage, IndexBuildStage.done);
-    lib = await SeforimLibrary.open(idx, source: opener(), closeSource: true, nativePath: native);
+    lib = await SeforimLibrary.open(idx, source: opener(), opener: opener, closeSource: true, nativePath: native);
     try {
       expect([for (final h in await search(lib, 'sigma')) h.lineId], [compositeLineId(3, 1)]);
       expect((await search(lib, 'omega')).length, 4);

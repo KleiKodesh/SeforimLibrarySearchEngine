@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:otzaria_search/seforim_db_sqlite.dart';
 import 'package:test/test.dart';
@@ -53,5 +54,31 @@ void main() {
     // under 12 Hebrew letters: no hash
     expect(lineDedupHash('אמר רבי יוחנן'), 0);
     expect(lineDedupHash('Hello world, a long latin line'), 0);
+  });
+
+  // Catches: the one-pass hash reading a tag, an entity, a presentation form, a
+  // mark or a character past 16 bits otherwise than the line's plain text has it.
+  test('line hash: as the plain text gives it, on random lines', () {
+    final random = Random(5);
+    const pieces = [
+      'א', 'ש', 'ת', 'ל', 'ו', 'אמר רבי ', 'משום ', '\u05B0', '\u05BC', '\u0591', '\u05BE', '\u05C0', '\u05F3', '\u05F4', //
+      '\u05F2', '\u{FB1E}', '\u{FB1F}', '\u{FB2A}', '\u{FB2C}', '\u{FB4F}', '\u{FB37}', '<b>', '</b>', '<br>', '<sup>', //
+      '</sup>', '<', '>', '<a href="x;y&z">', '&nbsp;', '&thinsp;', '&amp;', '&', ';', '&;', 'x', 'Z', '7', ' ', '.', //
+      '\u00E9', '\u00C9', '\u0130', '\u0660', '\u2070', '\u2013', '\u201D', '\u200F', '\u{1D400}', '\u{10400}', '\uD835',
+    ];
+    var long = 0;
+    for (var n = 0; n < 20000; n++) {
+      final line = [for (var i = random.nextInt(40); i >= 0; i--) pieces[random.nextInt(pieces.length)]].join();
+      final plain = normalizePdfTextForIndexing(line);
+      final kept = [
+        for (final r in plain.runes)
+          if (RegExp(r'^[\p{Alphabetic}\p{N}]$', unicode: true).hasMatch(String.fromCharCode(r)))
+            r >= 0x5D0 && r <= 0x5EA ? String.fromCharCode(r) : String.fromCharCode(r).toLowerCase()
+      ].join();
+      final letters = kept.runes.where((r) => r >= 0x5D0 && r <= 0x5EA).length;
+      expect(lineDedupHash(line), letters < 12 ? 0 : _fnv(kept), reason: line);
+      if (letters >= 12) long++;
+    }
+    expect(long, inInclusiveRange(1000, 19000));
   });
 }

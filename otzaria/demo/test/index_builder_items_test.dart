@@ -809,7 +809,7 @@ void main() {
 
     final dir = idx();
     buildIndexFromDb(SeforimDb.open(dbPath), dir);
-    final lib = await SeforimLibrary.open(dir, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(dir, source: SeforimDb.open(dbPath), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       await lib.openUserIndex('${tmp.path}/user', create: true);
       // an older key: the path stored without its root
@@ -836,7 +836,7 @@ void main() {
     buildIndexFromDb(SeforimDb.open(dbPath), dir);
     final db = SeforimDb.open(dbPath);
     expect(db.tocPaths([1, 3, 5]), {1: 'one, first', 3: 'one, second'});
-    final lib = await SeforimLibrary.open(dir, source: db, closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(dir, source: db, opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       Future<List<SearchHit>> run(SearchOptions o) async =>
           (await searchRows(lib, o)).$2;

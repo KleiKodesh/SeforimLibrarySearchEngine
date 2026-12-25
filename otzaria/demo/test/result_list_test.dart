@@ -3,6 +3,8 @@
 // only the rows shown. Each test names the mistake it catches.
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
 
 import 'package:otzaria_search/otzaria_search.dart';
 import 'package:otzaria_search/seforim_db_sqlite.dart';
@@ -61,6 +63,17 @@ void _fillMany(Database w) {
   final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, ?)');
   for (var k = 0; k < _many; k++) {
     insert.execute([k + 1, k, 'w1 alpha', k ~/ 2 + 1]);
+  }
+  insert.close();
+}
+
+/// [texts], a line each, in books of 1,000.
+void _fillLines(Database w, List<String> texts) {
+  final insert = w.prepare('INSERT INTO line VALUES (?, ?, ?, ?, NULL, NULL)');
+  for (var i = 0; i < texts.length; i++) {
+    final book = i ~/ 1000 + 1;
+    if (i % 1000 == 0) w.execute('INSERT INTO book VALUES (?, 1, ?, ?, ?)', [book, 'b$book', book, book]);
+    insert.execute([i + 1, book, i % 1000, texts[i]]);
   }
   insert.close();
 }
@@ -154,7 +167,7 @@ void main() {
   Future<(SeforimLibrary, RecordingSource)> open({bool large = false}) async {
     final source = RecordingSource(SeforimDb.open(large ? many : small));
     return (
-      await SeforimLibrary.open(large ? manyIdx : smallIdx, source: source, closeSource: true, nativePath: native),
+      await SeforimLibrary.open(large ? manyIdx : smallIdx, source: source, opener: SeforimDb.opener(large ? many : small), closeSource: true, nativePath: native),
       source
     );
   }
@@ -235,13 +248,12 @@ void main() {
       final grouped = await lib.search(words(), grouping: Grouping.sameSection).last;
       expect(grouped.groupCount, lessThan(list.length));
       expect((await lib.rows(grouped, 0, 1)).single.groupSize, greaterThan(1));
-      final textsRead = source.textReads;
-      await lib.search(words(), grouping: Grouping.identicalText).last;
-      expect(source.textReads, greaterThan(textsRead));
       final reads = source.reads;
       await lib.search(words(), grouping: Grouping.identicalText).last;
+      expect(source.reads, reads, reason: 'the texts are read off this isolate');
+      await lib.search(words(), grouping: Grouping.identicalText).last;
       await lib.search(words(), grouping: Grouping.sameSection).last;
-      expect(source.reads, reads, reason: 'a grouping made once is held');
+      expect(source.reads, reads);
       expect(lib.engineSearches, 1);
     } finally {
       await lib.close();
@@ -679,4 +691,154 @@ void main() {
       await lib.close();
     }
   });
+
+  group('identical text', () {
+    late String db, idx;
+    late List<String> texts;
+    const lines = 12000;
+
+    setUpAll(() async {
+      db = '${tmp.path}/same.db';
+      idx = '${tmp.path}/same-idx';
+      final random = Random(11);
+      final long = [for (var i = 0; i < 700; i++) 'alpha $_said ${'אבגדהוזחטיכלמנסעפצ'[i % 17]}$i'];
+      texts = [
+        for (var i = 0; i < lines; i++)
+          switch (random.nextInt(4)) {
+            0 => 'alpha אמר רבי', // too short: never grouped
+            1 => '<b>${long[random.nextInt(700)].replaceAll(' ', ', ')}</b>.',
+            _ => long[random.nextInt(700)],
+          }
+      ];
+      _createDb(db, (d) => _fillLines(d, texts));
+      await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), idx, nativePath: native).toList();
+    });
+
+    /// The groups of [ids], made one line after the other from the whole texts:
+    /// first line, size, siblings.
+    List<String> simple(List<int> ids, String Function(int) textOf) {
+      final groups = <Object, List<int>>{};
+      for (final id in ids) {
+        final hash = lineDedupHash(textOf(id));
+        (groups[hash == 0 ? (id,) : hash] ??= []).add(id);
+      }
+      return [for (final g in groups.values) '${g.first} x${g.length} ${g.skip(1).take(mergedSiblingsCap)}'];
+    }
+
+    Future<List<String>> grouped(SeforimLibrary lib, ResultList list) async => [
+          for (final h in await lib.rows(list, 0, list.length)) '${h.lineId} x${h.groupSize} ${h.siblings.map((s) => s.lineId)}'
+        ];
+
+    // Catches: a key given to another hit (the readers read in the order of the
+    // ids, in parts), a user line without its own text, a group cut between
+    // two reads or two readers.
+    test('the groups equal those of the whole texts, in both orders, also regrouped and while it runs', () async {
+      final lib = await SeforimLibrary.open(idx,
+          source: SeforimDb.open(db), opener: SeforimDb.opener(db), closeSource: true, nativePath: native);
+      try {
+        await lib.openUserIndex('${tmp.path}/same-user', create: true);
+        final user = [for (var i = 0; i < 3000; i++) texts[i * 3]];
+        await lib.updateUserDocuments(put: [UserDocuments.fromText('c:/same.txt', user.join('\n'))]);
+        for (final order in [ResultsOrder.catalog, ResultsOrder.relevance]) {
+          SearchOptions options() => words()..order = order;
+          final plain = await lib.search(options()).last;
+          expect(plain.length, lines + user.length);
+          final hits = await lib.rows(plain, 0, plain.length);
+          final textOf = {for (final h in hits) h.lineId: h.text};
+          final want = simple([for (final h in hits) h.lineId], (id) => textOf[id] ?? '');
+          expect(want.length, inInclusiveRange(700, lines));
+
+          final regrouped = await lib.search(options(), grouping: Grouping.identicalText).last;
+          expect(regrouped.groupCount, want.length);
+          expect(await grouped(lib, regrouped), want);
+
+          await lib.releaseMemory();
+          final searches = lib.engineSearches;
+          final (whole, joined) = await (
+            lib.search(options(), grouping: Grouping.identicalText).last,
+            lib.search(options(), grouping: Grouping.identicalText).last,
+          ).wait;
+          expect(lib.engineSearches, searches + 1);
+          expect(await grouped(lib, whole), want);
+          expect(await grouped(lib, joined), want);
+        }
+      } finally {
+        await lib.close();
+      }
+    });
+
+    // Catches: a data source of the grouping left open (Windows then refuses to
+    // replace the database), or opened again for a grouping held already.
+    test('its data sources are closed with it: at its end, when it is cancelled, when the library closes', () async {
+      final events = ReceivePort();
+      final opened = <Object?>[];
+      events.listen(opened.add);
+      Future<void> settled() => Future<void>.delayed(const Duration(milliseconds: 50));
+      int open() => opened.where((e) => e == 'open').length - opened.where((e) => e == 'close').length;
+      final lib = await SeforimLibrary.open(idx,
+          source: SeforimDb.open(db), opener: _noted(db, events.sendPort), closeSource: true, nativePath: native);
+      try {
+        await lib.search(words(), grouping: Grouping.identicalText).last;
+        await settled();
+        final first = opened.length;
+        expect(first, greaterThan(1));
+        expect(open(), 0);
+        await lib.search(words(), grouping: Grouping.identicalText).last;
+        await settled();
+        expect(opened.length, first, reason: 'a grouping made once is held');
+
+        await lib.releaseMemory();
+        final token = SearchCancelToken();
+        final cancelled = StreamIterator(lib.search(words(), grouping: Grouping.identicalText, cancel: token));
+        expect(await cancelled.moveNext(), isTrue);
+        token.cancel();
+        await expectLater(() async {
+          while (await cancelled.moveNext()) {}
+        }(), throwsA(isA<SearchCancelledException>()));
+        await settled();
+        expect(open(), 0);
+
+        await lib.releaseMemory();
+        final ended = StreamIterator(lib.search(words(), grouping: Grouping.identicalText));
+        expect(await ended.moveNext(), isTrue);
+        final closing = lib.close();
+        await expectLater(() async {
+          while (await ended.moveNext()) {}
+        }(), throwsA(isA<SearchEndedError>()));
+        await closing;
+        await settled();
+        expect(open(), 0);
+      } finally {
+        await lib.close();
+        events.close();
+      }
+    });
+
+    // Catches: a search that hangs, or gives rows, when the texts cannot be read.
+    test('an error of its data source ends the search with it', () async {
+      final lib = await SeforimLibrary.open(idx,
+          source: SeforimDb.open(db), opener: SeforimDb.opener('${tmp.path}/none.db'), closeSource: true, nativePath: native);
+      try {
+        await expectLater(lib.search(words(), grouping: Grouping.identicalText).last, throwsA(isA<SqliteException>()));
+        expect((await lib.search(words()).last).length, lines);
+      } finally {
+        await lib.close();
+      }
+    });
+  });
+}
+
+/// Opens [path] and tells [events] of each open and close.
+SeforimDataSourceOpener _noted(String path, SendPort events) => () => _NotedSource(SeforimDb.open(path), events);
+
+class _NotedSource extends RecordingSource {
+  _NotedSource(super.inner, this.events) {
+    events.send('open');
+  }
+  final SendPort events;
+  @override
+  void close() {
+    super.close();
+    events.send('close');
+  }
 }

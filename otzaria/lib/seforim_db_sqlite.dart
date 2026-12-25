@@ -31,11 +31,12 @@ Future<SeforimLibrary> openSeforimLibrary(String indexDir,
     SqliteDatabaseOpener? openDatabase}) async {
   final path = dbPath ?? defaultDbPath();
   if (path == null) throw StateError('seforim.db not found');
-  final db = SeforimDb.open(path, zstd: zstd ?? (nativePath != null ? ZstdDecoders.engine(nativePath: nativePath) : null),
-      openDatabase: openDatabase);
+  final opener = SeforimDb.opener(path,
+      zstd: zstd ?? (nativePath != null ? ZstdDecoders.engine(nativePath: nativePath) : null), openDatabase: openDatabase);
+  final db = opener();
   try {
     return await SeforimLibrary.open(indexDir,
-        source: db, closeSource: true, userIndexDir: userIndexDir, createUserIndex: createUserIndex, nativePath: nativePath);
+        source: db, opener: opener, closeSource: true, userIndexDir: userIndexDir, createUserIndex: createUserIndex, nativePath: nativePath);
   } catch (_) {
     db.close();
     rethrow;

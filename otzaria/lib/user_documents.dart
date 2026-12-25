@@ -276,33 +276,81 @@ String _collapsed(List<int> r) {
 /// that differ only in them get the same hash. 0 ("no hash", never grouped)
 /// under 12 Hebrew letters; never 0 otherwise.
 int lineDedupHash(String text) {
-  var h = _fnvOffset;
+  // one pass over the text, no copy of it: what a tag or an entity leaves
+  // behind ([_stripHtml]) is a space at most, which takes no part
+  final n = text.length;
+  var h = _fnvOffset; // wraps mod 2^64 on the VM
   var letters = 0;
-  void feed(List<int> bytes) {
-    for (final b in bytes) {
-      h = (h ^ b) * _fnvPrime; // wraps mod 2^64 on the VM
-    }
-  }
-
-  void char(int c) {
+  var noTag = n; // no '>' after this place
+  var i = 0;
+  while (i < n) {
+    var c = text.codeUnitAt(i++);
     if (c >= 0x05D0 && c <= 0x05EA) {
+      // its UTF-8: D7 90 .. D7 AA
+      h = (h ^ 0xD7) * _fnvPrime;
+      h = (h ^ (c - 0x05D0 + 0x90)) * _fnvPrime;
       letters++;
-      feed(utf8.encode(String.fromCharCode(c)));
     } else if (c < 0x80) {
-      if (_isAsciiAlnum(c)) feed([c >= 0x41 && c <= 0x5A ? c + 0x20 : c]);
+      if (_isAsciiAlnum(c)) {
+        h = (h ^ (c >= 0x41 && c <= 0x5A ? c + 0x20 : c)) * _fnvPrime;
+      } else if (c == 0x3C && i <= noTag) {
+        final close = text.indexOf('>', i);
+        if (close < 0) {
+          noTag = i;
+        } else {
+          i = close + 1;
+        }
+      } else if (c == 0x26) {
+        i = _entityEnd(text, i);
+      }
+    } else if (_isAttachedMark(c)) {
+      continue;
+    } else if (c >= 0xFB1D && c <= 0xFB4F && _presentationForms.containsKey(c)) {
+      for (final x in _presentationForms[c] ?? const <int>[]) {
+        if (_isAttachedMark(x)) continue;
+        if (_isHebrewLetter(x)) letters++;
+        h = _hashOther(h, x);
+      }
     } else {
-      final s = String.fromCharCode(c);
-      if (_alphanumeric.hasMatch(s)) feed(utf8.encode(s.toLowerCase()));
-    }
-  }
-
-  for (final c in _stripHtml(text.runes.toList())) {
-    for (final x in _presentationForms[c] ?? [c]) {
-      if (!_isAttachedMark(x)) char(x);
+      if (c & 0xFC00 == 0xD800 && i < n && text.codeUnitAt(i) & 0xFC00 == 0xDC00) {
+        c = 0x10000 + ((c & 0x3FF) << 10) + (text.codeUnitAt(i++) & 0x3FF);
+      }
+      h = _hashOther(h, c);
     }
   }
   if (letters < 12) return 0;
   return h == 0 ? 1 : h;
+}
+
+/// [h] with a character past ASCII, when it is a letter or a digit.
+int _hashOther(int h, int c) {
+  // general punctuation (dashes, quotes, direction marks) holds neither
+  if (c >= 0x2000 && c <= 0x206F) return h;
+  final s = String.fromCharCode(c);
+  if (!_alphanumeric.hasMatch(s)) return h;
+  for (final b in utf8.encode(s.toLowerCase())) {
+    h = (h ^ b) * _fnvPrime;
+  }
+  return h;
+}
+
+/// Where the text goes on after the '&' before [at], as [_stripHtml] reads it:
+/// past its entity, or [at] when it starts none.
+int _entityEnd(String text, int at) {
+  int? space(int i) {
+    for (final e in _spaceEntities) {
+      if (text.startsWith(e, i)) return e.length;
+    }
+    return null;
+  }
+
+  if (space(at - 1) case final length?) return at - 1 + length;
+  for (var j = at; j < text.length;) {
+    final c = text.codeUnitAt(j);
+    if (c == 0x3B) return j > at ? j + 1 : at;
+    j += c == 0x26 ? space(j) ?? 1 : 1;
+  }
+  return at;
 }
 
 /// Rust `char::is_alphanumeric`: Unicode Alphabetic or Numeric.

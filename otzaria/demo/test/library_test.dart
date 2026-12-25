@@ -208,7 +208,7 @@ void main() {
   // hits, not candidates; only the rows shown get their references and places.
   test('line regex rows: the lines shown only, hit count', () async {
     final rec = RecordingSource(SeforimDb.open(dbPath));
-    final lib = await SeforimLibrary.open(idx, source: rec, closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(idx, source: rec, opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       final list = await lib.search(SearchOptions(lineRegex: r'/^w[12] /')).last;
       expect((list.length, list.hitCount), (4, 4), reason: 'passing hits, not the candidates');
@@ -231,7 +231,7 @@ void main() {
     }
 
     final bytes = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
-    final texts = await SeforimLibrary.open(idx, source: RecordingSource(SeforimDb.open(dbPath)), closeSource: true, nativePath: native);
+    final texts = await SeforimLibrary.open(idx, source: RecordingSource(SeforimDb.open(dbPath)), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
     try {
       for (final q in [r'/^w[12] /', r'/alpha$/', r'/w\d alpha\s+\S+\s+gamma/', r'/^w9 /']) {
         expect(await run(bytes, q), await run(texts, q), reason: q);
@@ -275,7 +275,7 @@ void main() {
     bad.close();
 
     final bytes = await openSeforimLibrary(dir, dbPath: db, nativePath: native);
-    final texts = await SeforimLibrary.open(dir, source: RecordingSource(SeforimDb.open(db)), closeSource: true, nativePath: native);
+    final texts = await SeforimLibrary.open(dir, source: RecordingSource(SeforimDb.open(db)), opener: SeforimDb.opener(db), closeSource: true, nativePath: native);
     try {
       for (final (lib, name) in [(bytes, 'a'), (texts, 'b')]) {
         await lib.openUserIndex('${tmp.path}/mixed-user-$name', create: true);
@@ -378,7 +378,7 @@ void main() {
     w.close();
     await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
     final rec = RecordingSource(SeforimDb.open(db));
-    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
+    final lib = await SeforimLibrary.open(dir, source: rec, opener: SeforimDb.opener(db), closeSource: true, nativePath: native);
     try {
       final (list, groups) = await searchRows(lib, SearchOptions(lineRegex: r'/^w1 alpha$/', maxHits: 1000),
           grouping: Grouping.sameSection);

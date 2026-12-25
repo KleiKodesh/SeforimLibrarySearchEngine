@@ -143,7 +143,7 @@ void main() {
       expect(SeforimIndexBuilder.needsBuild(idx, options: const IndexOptions()), isTrue);
 
       final line1 = otzariaNoteLayout('alpha${_m}1</sup> beta', [const LineNote(6, true, 'gamma first')]);
-      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
+      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
       try {
         final info = await lib.worker.info();
         expect((info.textParts, info.oldNoteLayout), (true, false));
@@ -198,7 +198,7 @@ void main() {
       expect(SeforimIndexBuilder.needsBuild(idx, options: options), isTrue);
       final plain = SeforimDb.open(dbPath);
       try {
-        await expectLater(SeforimLibrary.open(idx, source: plain, nativePath: native), throwsA(isA<StateError>()));
+        await expectLater(SeforimLibrary.open(idx, source: plain, opener: SeforimDb.opener(dbPath), nativePath: native), throwsA(isA<StateError>()));
       } finally {
         plain.close();
       }
@@ -207,7 +207,7 @@ void main() {
               .toList();
       expect(again.last.stage, IndexBuildStage.done);
       expect(SeforimIndexBuilder.needsBuild(idx, options: options), isFalse);
-      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
+      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), opener: SeforimDb.opener(dbPath), closeSource: true, nativePath: native);
       try {
         expect([for (final h in await search(lib, '"alpha beta"')) h.lineId], [1]);
       } finally {
@@ -229,7 +229,7 @@ void main() {
           await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(path), idx, options: options, nativePath: native)
               .toList();
       expect(again.first.stage, IndexBuildStage.updating);
-      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(path), closeSource: true, nativePath: native);
+      final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(path), opener: SeforimDb.opener(path), closeSource: true, nativePath: native);
       try {
         expect((await lib.worker.info()).oldNoteLayout, isFalse);
         expect([for (final h in await search(lib, '"kappa mu"')) h.lineId], [2]);

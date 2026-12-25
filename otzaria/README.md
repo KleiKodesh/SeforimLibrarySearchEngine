@@ -117,7 +117,7 @@ final open = CompositeSeforimDataSource.opener([
   (slot: 63, open: SeforimDb.opener(userBooksDb)),
 ]);
 await SeforimLibrary.buildOrUpdateIndex(open, indexDir).drain();
-final lib = await SeforimLibrary.open(indexDir, source: open(), closeSource: true);
+final lib = await SeforimLibrary.open(indexDir, source: open(), opener: open, closeSource: true);
 final (:slot, :localId) = splitCompositeLineId(hit.lineId); // which database, its own line id
 ``` Otzaria's lexical.db reads
 the same way: `LexicalDictionary(SqlReadConnection)`; `LexicalDb.open(path)`
@@ -130,7 +130,9 @@ is the `package:sqlite3` one.
 `bookLineCounts`, `bookLines`, `hasNotes`, `checkNoteIds`, `fingerprint`,
 `bookContentHashes`; `close`. A build gets a `SeforimDataSourceOpener` (a
 sendable function that opens the source on the build isolate, e.g.
-`SeforimDb.opener(path)`).
+`SeforimDb.opener(path)`). `SeforimLibrary.open` takes the same opener: `Grouping.identicalText` reads
+the hits' `lineTexts` on background isolates, each through a source of its own (at most four), closed
+when the grouping ends and before `close()` completes.
 
 ```dart
 if (SeforimLibrary.needsBuild(indexDir)) {
@@ -138,7 +140,7 @@ if (SeforimLibrary.needsBuild(indexDir)) {
     print(p); // stage (indexing / merging / fmSidecar / updating / done), done / total lines
   }
 }
-final lib = await SeforimLibrary.open(indexDir, source: myDataSource);
+final lib = await SeforimLibrary.open(indexDir, source: myDataSource, opener: SeforimDb.opener(dbPath));
 // or: await openSeforimLibrary(indexDir, dbPath: dbPath) (seforim_db_sqlite.dart)
 await for (final list in lib.search(options)) {     // runs once, to its end
   // list: ResultList = length (rows), hitCount, complete; usable at once, longer each time
@@ -246,7 +248,8 @@ await lib.close();
 - The last searches stay in memory (`maxHeldSearches` 100, `maxHeldBytes` 32 MB
   together; nothing on disk; least recently used out first). The same request again gives its list
   without a search, also with another `grouping`, `maxRows`, `matchMode`, `contextWords` or
-  `hitReference`; another grouping reads only the hits' sections or texts, once. An entry
+  `hitReference`; another grouping reads only the hits' sections or texts, once (the texts off the
+  caller's isolate, a screen of hits first, then ever more at once in the order they are stored). An entry
   belongs to the index's order stamp (user index included), so after any index change the
   search runs again. `releaseMemory()` and `close()` drop them all.
 - The same request while it still runs (another `grouping`, `maxRows` or `hitReference`) joins
@@ -272,6 +275,7 @@ await lib.close();
 | `page.groupCount` (null until known) | `list.groupCount` (so far; final when `complete`) |
 | `hit.position` (the index's position) | `hit.hitIndex` (the hit's place in the results) |
 | cancel after the first page | keep listening until `complete`; the search never waits for the host |
+| `open(source:)` | also `opener:`, the function given to `buildOrUpdateIndex` (identical-text grouping reads through it on other isolates) |
 | `lib.worker.releaseMemory()` | `lib.releaseMemory()` (drops the held searches too) |
 
 A `Snippet` mark's `termId` has no meaning on a row (rows of one list may be located by
@@ -386,7 +390,7 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
 | קידומות / סיומות ארמיות | `aramaicPrefixes` / `aramaicSuffixes` |
 | התעלם מגרשיים | `ignoreQuotes`. Without it a word typed with no quote still finds the quoted form (רמבם → רמב"ם), as Otzaria's quote-free twin, done in the walk; `exactQuotes` turns that off. |
 | `grouping` sameSection | Host-side (`lib/grouping.dart`), as Otzaria's `GroupCollector`: groups over the raw hits, section = `line_toc.tocEntryId` read from SQLite by line id (`SeforimDb.sectionsOf`; none = alone); groups in order of their first member, a row is a group, up to 10 siblings per card; the representative is the first member (a line regex: the first that passes). Demo: `--group section`. The hits are grouped as they arrive, their sections read in chunks of at most 4096, also for a line regex (`maxHits`, 100,000 in `OtzariaSearch`'s line regex as Otzaria's `MAX_LINE_HITS`, ends the search there): while the search runs a group's size and `groupCount` are those so far, exact once `complete`. |
-| `grouping` identicalText | `Grouping.identicalText`, Otzaria 7.6.2's `ResultGrouping.IdenticalText`: lines with the same text merge across books into one card ("appears in N places"), same rows, siblings and `groupCount` as sameSection. The key is 7.6.2's line hash (`lineDedupHash`: FNV-1a over the letters and digits after HTML, presentation forms and points; 0 under 12 Hebrew letters = never merged), computed by the host from the hits' texts (seforim.db, the user index's stored text), read in chunks of 2048 for the hits only; only the keys are held. 7.6.2 kept it as an index column; here the index stays unchanged, so the cost follows the hit count. |
+| `grouping` identicalText | `Grouping.identicalText`, Otzaria 7.6.2's `ResultGrouping.IdenticalText`: lines with the same text merge across books into one card ("appears in N places"), same rows, siblings and `groupCount` as sameSection. The key is 7.6.2's line hash (`lineDedupHash`: FNV-1a over the letters and digits after HTML, presentation forms and points; 0 under 12 Hebrew letters = never merged), computed by the host from the hits' texts (seforim.db, the user index's stored text), read and hashed on background isolates (`open`'s `opener`) for the hits only; only the groups are held. 7.6.2 kept it as an index column; here the index stays unchanged, so the cost follows the hit count. |
 | facets, results tree, `searchAndCount*` / SearchPageResult, count status | Host-side (`lib/facets.dart`, issue #11). `facetCounts` = Otzaria's `FacetHelper.buildFacetCountsFromBookCounts` over `HitCounts.byBook` and the category tree read from seforim.db (`Catalog.read`: a bad row, e.g. a title that is not valid UTF-8, never fails it and is told in `Catalog.problems`; keys `/`, category title paths, book facet = category path + `/` + book id). `navigationRows` = Otzaria's `SearchNavigationTree` rows (zero-count rows hidden unless selected or on the way to a selection, fixed top-category order then `normalizeOrder`, a category's books after its subcategories (the filter list: own books first, as Otzaria), filter mode from 2 chars with `normalizeBookTitle`). `SearchPage.take` = one snapshot: completes the count when it needs texts (`completeCounts`), then totals + category counts + one page grouped by book then section (`groupPage`, sections from `line_toc`). `countStatus`: truncated (expansion cap hit) > partial (not every hit counted yet) > exact. Deviations: book key = book id, no dimension facets (base / era / author) or external-library roots, sort ties broken by id. |
 | ראשי תיבות | Host-side port of Otzaria's `AcronymLexicon` (`lib/acronym_lexicon.dart`) over `assets/Acronyms.json`, with its rule from `acronym_alternatives`: only when the whole query is one acronym (→ its multi-word expansions) or one known expansion (→ its acronyms). Sent as `SearchOptions.phraseAlternatives` (`PhraseOptions`). A decoded acronym gets ignore-gershayim (Otzaria's index has a quote-free twin token; ours keeps the quote). Demo: `--acronym --acronyms path`. Measured: רבי משה בן נחמן 557 → 16,781 lines. |
 | תרגום ארמי | Host-side port of Otzaria's `TranslationLexicon` (package `TranslationLexicon`) over the app's `assets/dictionary.json`: both directions, single-word glosses only, cap 16, appended to the word's `WordOptions.alternatives`, as Otzaria's `translation_alternatives`. Demo: `--translation --dictionary path`. |

@@ -85,8 +85,8 @@ Future<void> main(List<String> args) async {
       }
       stdout.writeln('built');
     case 'compare':
-      final a = await SeforimLibrary.open(args[2], source: SeforimDb.opener(db)(), closeSource: true, nativePath: native);
-      final b = await SeforimLibrary.open(args[3], source: SeforimDb.opener(db)(), closeSource: true, nativePath: native);
+      final a = await SeforimLibrary.open(args[2], source: SeforimDb.opener(db)(), opener: SeforimDb.opener(db), closeSource: true, nativePath: native);
+      final b = await SeforimLibrary.open(args[3], source: SeforimDb.opener(db)(), opener: SeforimDb.opener(db), closeSource: true, nativePath: native);
       try {
         for (final q in args.skip(4)) {
           for (final distance in [null, 3]) {

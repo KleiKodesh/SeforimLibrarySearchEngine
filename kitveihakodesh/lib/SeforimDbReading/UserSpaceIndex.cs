@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -12,8 +13,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
     // Word files and PDFs), kept in SEPARATE line indexes with their own directories and searched with
     // the library (or alone) as ONE index through the engine's peers. This is Kitvei HaKodesh's usage
     // on the engine binding's generic API: the schema (the library's + a stored text column and a path
-    // facet), the id layout, the registry of documents (the index's commit payload), path rules and
-    // the process-wide pool of document numbers.
+    // facet), the id layout, the registry of documents (a log beside the index, whose committed length is
+    // the index's commit payload: see Registry), path rules and the process-wide pool of document numbers.
     //
     // Ids (unique across every index of a set: the union's order, cross-line position + 1, per-book
     // counts): book id IdBase + n, line id = position = IdBase + (n << LineBits) + line, n = 40 bits of a
@@ -91,23 +92,21 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
 
         private readonly SharedSeforimIndex _shared;
         internal readonly long Uid;
-        internal Registry Committed;
+        /// <summary>The committed documents; a commit changes it in place, by the documents it changed.</summary>
+        internal volatile Registry Committed;
+        /// <summary>Held by a commit and by a re-read of the committed documents, so neither undoes the other.</summary>
+        internal readonly object CommitGate = new object();
 
-        private UserSpaceIndex(SharedSeforimIndex shared, string directory)
+        private UserSpaceIndex(SharedSeforimIndex shared, string directory, bool created)
         {
             _shared = shared;
             Directory = directory;
             try
             {
                 Index.SetRules(new IndexRules { FullBuild = false, Resort = false, Peer = true });
-                var info = Index.GetInfo();
-                Committed = Registry.Parse(info.Payload);
-                // lines but no documents: the registry is not in the host payload (an index written by the
-                // engine's own user documents, before 3ff5dd2, kept it in a payload section this code cannot
-                // read); re-putting into it would leave every old line in place
-                if (Committed.Docs.Count == 0 && info.NumLines > 0)
-                    throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory
-                        + " holds lines but no documents registry (an older layout)", EngineErrorKind.NeedsRebuild);
+                // a created index is empty, also when another handle kept the old one open: its files are then
+                // replaced by the first commit, and until then the payload is still the old one's
+                Committed = created ? new Registry(Index.GetInfo().Payload) : ReadCommitted(null)!;
             }
             catch
             {
@@ -115,6 +114,51 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                 throw;
             }
             Uid = DocumentNumberPool.Register(this);
+        }
+
+        /// <summary>The documents of the last commit; null when they are <paramref name="known"/>'s.</summary>
+        private Registry? ReadCommitted(Registry? known)
+        {
+            var info = Index.GetInfo();
+            if (known != null)
+            {
+                if (info.Payload == known.Payload) return null;
+                Index.Reload();   // another handle committed: its lines come with its documents
+                info = Index.GetInfo();
+            }
+            while (true)
+            {
+                Registry read;
+                try { read = Registry.Read(Directory, info.Payload); }
+                catch (FileNotFoundException e)
+                {
+                    // another process committed a new log and deleted this one after the payload was read
+                    string? payload = info.Payload;
+                    Index.Reload();
+                    info = Index.GetInfo();
+                    if (info.Payload != payload) continue;
+                    throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + "the user index's documents registry is missing: " + e.Message, EngineErrorKind.NeedsRebuild);
+                }
+                // lines but no documents: the registry is not in the host payload (an index written by the
+                // engine's own user documents, before 3ff5dd2, kept it in a payload section this code cannot
+                // read); re-putting into it would leave every old line in place
+                if (read.Count == 0 && info.NumLines > 0)
+                    throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + Directory
+                        + " holds lines but no documents registry (an older layout)", EngineErrorKind.NeedsRebuild);
+                return read;
+            }
+        }
+
+        /// <summary>Follows a commit of another handle or process; nothing is read when there was none.</summary>
+        private void CatchUp()
+        {
+            lock (CommitGate)
+            {
+                var read = ReadCommitted(Committed);
+                if (read == null) return;
+                Committed = read;
+                DocumentNumberPool.Sync(Uid, read);
+            }
         }
 
         /// <summary>The index directory.</summary>
@@ -139,7 +183,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         /// <summary>Creates a fresh user index in <paramref name="directory"/>, WIPING it. <paramref name="options"/>
         /// = the library's options (see <see cref="OptionsOver"/>).</summary>
         public static UserSpaceIndex Create(string directory, IndexOptions? options = null) =>
-            new UserSpaceIndex(SharedSeforimIndex.Create(directory, OptionsOver(options)), directory);
+            new UserSpaceIndex(SharedSeforimIndex.Create(directory, OptionsOver(options)), directory, created: true);
 
         /// <summary>Opens an existing user index. An index without the user columns, one whose documents
         /// registry this code does not read, or one holding lines with no registry (an older layout), throws a <see cref="SeforimEngineException"/>
@@ -152,7 +196,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                 shared.Dispose();
                 throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory + " is not a user index", EngineErrorKind.NeedsRebuild);
             }
-            return new UserSpaceIndex(shared, directory);
+            return new UserSpaceIndex(shared, directory, created: false);
         }
 
         /// <summary><see cref="Open"/>, or, when the index has an older layout (<see cref="SeforimEngineException.NeedsRebuild"/>)
@@ -244,14 +288,30 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public void Reload()
         {
             Index.Reload();
-            Committed = Registry.Parse(Index.GetInfo().Payload);
-            DocumentNumberPool.Sync(Uid, Committed);
+            CatchUp();
         }
 
         /// <summary>Opens the index's writer (one per index directory). <paramref name="lowPriority"/>: background
         /// indexing threads (<see cref="SeforimIndex.OpenWriter(long, int, bool)"/>).</summary>
-        public UserSpaceWriter OpenWriter(long heapBytes, int threads = 0, bool lowPriority = false) =>
-            new UserSpaceWriter(this, Index.OpenWriter(heapBytes, threads, lowPriority));
+        public UserSpaceWriter OpenWriter(long heapBytes, int threads = 0, bool lowPriority = false)
+        {
+            var engineWriter = Index.OpenWriter(heapBytes, threads, lowPriority);
+            try
+            {
+                // no other writer from here on: what the index holds now is what this writer's commits add to
+                CatchUp();
+                var writer = new UserSpaceWriter(this, engineWriter);
+                // a registry still inside the payload (written before the log) moves to its log once, here
+                if (Committed.InPayload) writer.Commit();
+                Committed.DeleteOtherLogs(Directory);
+                return writer;
+            }
+            catch
+            {
+                engineWriter.Dispose();
+                throw;
+            }
+        }
 
         /// <summary>The documents of this index, by internal book id.</summary>
         public IReadOnlyList<UserDocumentInfo> Documents() => Committed.Infos();
@@ -332,7 +392,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             var list = prefixes.ToList();
             foreach (var ix in indexes)
                 foreach (var p in list)
-                    foreach (long b in ix.Committed.BooksUnder(p)) books.Add(b);
+                    books.UnionWith(ix.Committed.BooksUnder(p));
             return books.ToList();
         }
 
@@ -382,13 +442,13 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             foreach (var ix in indexes)
             {
                 if (!distinct.Add(ix)) continue;
-                foreach (var kv in ix.Committed.Docs)
+                foreach (var (no, path) in ix.Committed.Numbers())
                 {
-                    if (seen.TryGetValue(kv.Value.No, out var other))
-                        throw new SeforimEngineException(other == kv.Key
-                            ? $"the document {kv.Key} is in two of the attached user indexes"
-                            : $"the documents {other} and {kv.Key} share one document number (written while the other index was closed): re-put one of them, it then gets a free number");
-                    seen[kv.Value.No] = kv.Key;
+                    if (seen.TryGetValue(no, out var other))
+                        throw new SeforimEngineException(other == path
+                            ? $"the document {path} is in two of the attached user indexes"
+                            : $"the documents {other} and {path} share one document number (written while the other index was closed): re-put one of them, it then gets a free number");
+                    seen[no] = path;
                 }
             }
         }
@@ -396,20 +456,29 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
 
     /// <summary>
     /// A user index's writer: documents by path, each one book (deleted and re-added on a re-put), their
-    /// registry committed atomically with the lines (the index's commit payload). Not thread-safe.
+    /// registry committed atomically with the lines. It holds only the documents changed since the last commit,
+    /// over the index's committed ones, so opening it and a commit cost by the change, not by the documents the
+    /// index holds. Not thread-safe.
     /// </summary>
     public sealed class UserSpaceWriter : IDisposable
     {
         private readonly UserSpaceIndex _index;
-        private Registry _reg;
+        /// <summary>The documents changed since the last commit, by path (null: deleted).</summary>
+        private readonly Dictionary<string, Registry.Entry?> _changes = new Dictionary<string, Registry.Entry?>(StringComparer.Ordinal);
+        /// <summary>The numbers of the documents put in <see cref="_changes"/>.</summary>
+        private readonly HashSet<long> _put = new HashSet<long>();
+        /// <summary>The numbers taken or given up since the last commit (the pool drops the ones left unused).</summary>
+        private readonly HashSet<long> _touched = new HashSet<long>();
         private string? _open;
         private bool _dirty;
+        /// <summary>A commit failed: whether the index names what it wrote is not known, so the next one writes a
+        /// new log and touches no byte the index may name.</summary>
+        private bool _newLog;
 
         internal UserSpaceWriter(UserSpaceIndex index, SeforimIndexWriter writer)
         {
             _index = index;
             Writer = writer;
-            _reg = index.Committed.Copy();
         }
 
         /// <summary>The engine writer (FM sidecar, merges). Add lines only through this object.</summary>
@@ -446,12 +515,54 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             NoOpenDocument();
             string key = UserSpaceIndex.NormalizePath(path ?? "");
             if (key.Length == 0) throw new SeforimEngineException("a document needs a path");
-            var (no, old) = _reg.Put(key, stamp ?? "", storeText, (n, p) => DocumentNumberPool.Taken(n, p));
+            var (no, old) = Put(key, stamp ?? "", storeText);
             _dirty = true;
             if (old.HasValue) Writer.DeleteBook(UserSpaceIndex.IdBase + old.Value);
             DocumentNumberPool.Add(_index.Uid, no, key);
             _open = key;
             return UserSpaceIndex.IdBase + no;
+        }
+
+        /// <summary>The document at <paramref name="path"/> with this writer's changes.</summary>
+        private Registry.Entry? Find(string path) =>
+            _changes.TryGetValue(path, out var changed) ? changed : _index.Committed.Find(path);
+
+        /// <summary>True when a document of this index, with this writer's changes, has <paramref name="no"/>.</summary>
+        private bool Has(long no) =>
+            _put.Contains(no) || (_index.Committed.PathOf(no) is string path && !_changes.ContainsKey(path));
+
+        private void Change(string path, Registry.Entry? entry)
+        {
+            if (Find(path) is { } was)
+            {
+                _put.Remove(was.No);
+                _touched.Add(was.No);
+            }
+            _changes[path] = entry;
+            if (entry == null) return;
+            _put.Add(entry.No);
+            _touched.Add(entry.No);
+        }
+
+        /// <summary>Records the document at <paramref name="path"/> (normalized) with no lines yet; returns its
+        /// number and the number it had when it replaces one. The number comes from the path AND the stamp (issue
+        /// #55 item 208), so a new version of a file has another number than the old one, also when the old one was
+        /// deleted and committed first: a hit of a search opened before resolves to nothing (a stale hit, never the
+        /// new version's line). A replaced document never keeps its number, whatever the stamp. The number is salted
+        /// until it is free here and in every other open user index.</summary>
+        private (long No, long? Old) Put(string path, string stamp, bool stored)
+        {
+            long? old = Find(path)?.No;
+            long no;
+            ulong salt = 0;
+            while (true)
+            {
+                no = UserSpaceIndex.DocNumber(path, stamp, salt);
+                if (no != old && !Has(no) && !DocumentNumberPool.Taken(no, path)) break;
+                if (++salt > 100_000) throw new SeforimEngineException("no free document number for this path");
+            }
+            Change(path, new Registry.Entry { Stored = stored, No = no, Stamp = stamp });
+            return (no, old);
         }
 
         /// <summary>Adds the next lines of the open document; line indexes (and so
@@ -460,7 +571,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public long AddDocumentLines(IReadOnlyList<UserDocumentLine> batch)
         {
             string key = _open ?? throw new InvalidOperationException("no open document: BeginDocument first");
-            var e = _reg.Docs[key];
+            var e = _changes[key]!;
             long first = e.Lines;
             CheckLines(first, batch);
             string facet = key.StartsWith("/", StringComparison.Ordinal) ? key : "/" + key;
@@ -493,7 +604,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         {
             string key = _open ?? throw new InvalidOperationException("no open document: BeginDocument first");
             _open = null;
-            return _reg.Docs[key].Lines;
+            return _changes[key]!.Lines;
         }
 
         /// <summary>Deletes the documents at these paths (unknown paths are skipped); returns how many were
@@ -504,35 +615,51 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             var gone = new List<long>();
             foreach (var p in paths)
             {
-                var no = _reg.Remove(UserSpaceIndex.NormalizePath(p ?? ""));
-                if (no.HasValue) gone.Add(no.Value);
+                string path = UserSpaceIndex.NormalizePath(p ?? "");
+                if (!(Find(path) is { } e)) continue;
+                Change(path, null);
+                gone.Add(e.No);
             }
             if (gone.Count > 0) _dirty = true;
             foreach (long no in gone) Writer.DeleteBook(UserSpaceIndex.IdBase + no);
             return gone.Count;
         }
 
-        /// <summary>Commits the lines with the documents registry (one atomic commit).</summary>
+        /// <summary>Commits the lines with the documents registry (one atomic commit): the changed documents are
+        /// written to the registry's log and flushed first, then the index's commit names the log's new length. A
+        /// process that ends in between leaves the index at its last commit (see <see cref="Registry"/>).</summary>
         public void Commit()
         {
             NoOpenDocument();
-            Writer.Commit(_reg.ToJson());
-            _index.Committed = _reg.Copy();
-            DocumentNumberPool.Sync(_index.Uid, _index.Committed);
-            _dirty = false;
+            lock (_index.CommitGate)
+            {
+                var committed = _index.Committed;
+                bool newLog = _newLog;
+                _newLog = true;
+                var written = committed.Write(_index.Directory, _changes, newLog);
+                Writer.Commit(written.Payload);
+                _newLog = false;
+                committed.Apply(_changes, written);
+            }
+            Settle();
         }
 
         /// <summary>Drops everything queued since the last commit.</summary>
         public void Rollback()
         {
             try { Writer.Rollback(); }
-            finally
-            {
-                _reg = _index.Committed.Copy();
-                _open = null;
-                DocumentNumberPool.Sync(_index.Uid, _index.Committed);
-                _dirty = false;
-            }
+            finally { Settle(); }
+        }
+
+        /// <summary>Nothing is changed over the committed documents from here on.</summary>
+        private void Settle()
+        {
+            DocumentNumberPool.Settle(_index.Uid, _touched, _index.Committed);
+            _changes.Clear();
+            _put.Clear();
+            _touched.Clear();
+            _open = null;
+            _dirty = false;
         }
 
         /// <summary>Merges the index into one segment (keeping the last commit) and closes the writer.</summary>
@@ -546,7 +673,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         /// <summary>Closes the writer, discarding anything uncommitted.</summary>
         public void Dispose()
         {
-            if (_dirty) DocumentNumberPool.Sync(_index.Uid, _index.Committed);
+            if (_dirty) Settle();
             Writer.Dispose();
         }
 
@@ -567,15 +694,31 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         }
     }
 
-    /// <summary>The documents registry of a user index (its commit payload, JSON).</summary>
-    internal sealed class Registry
-    {
+    /// <summary>
+    /// The committed documents of a user index. On disk they are a LOG in the index's directory, a JSON line per
+    /// document put or deleted (the last one of a path counts), and the index's commit payload names the log and
+    /// its committed length: <c>{"documents":"documents-(id).log","length":N}</c>. So a commit writes the documents it
+    /// changed, not all of them (issue #55 item 209).
+    ///
+    /// Crash safety: the new lines are written after the committed length and flushed to the disk BEFORE the
+    /// index's (atomic) commit names the new length. A process that ends before that commit leaves lines past the
+    /// length the index names: they are not read, and the next writer cuts them off. The bytes the index names are
+    /// never changed.
+    ///
+    /// Once the lines no longer in use pass the ones in use (and <see cref="SlackBytes"/>), a commit writes the
+    /// documents to a NEW log and names it: at most one byte more per byte logged before, spread over the commits
+    /// that logged them. The old log goes when the next writer opens.
+    ///
+    /// Safe to read from any thread while a commit applies its changes.
+    /// </summary>
         internal sealed class Entry
         {
             public bool Stored = true;
             public long No;
             public string Stamp = "";
             public long Lines;
+            /// <summary>The length of the document's line in the log.</summary>
+            public long Bytes;
             /// <summary>Locator runs (first line, locator, the host's reference or null), ascending.</summary>
             public List<(long First, long Locator, string? Reference)> Loc = new List<(long, long, string?)>();
 
@@ -597,62 +740,204 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                 }
                 return lo == 0 ? null : Loc[lo - 1];
             }
-
-            public Entry Copy() => new Entry { Stored = Stored, No = No, Stamp = Stamp, Lines = Lines, Loc = new List<(long, long, string?)>(Loc) };
         }
 
-        public readonly SortedDictionary<string, Entry> Docs = new SortedDictionary<string, Entry>(StringComparer.Ordinal);
-        private readonly Dictionary<long, string> _byNo = new Dictionary<long, string>();
-
-        /// <summary>The registry in a commit payload (null = empty). Anything else is an older layout.</summary>
-        public static Registry Parse(string? payload)
+        /// <summary>What <see cref="Write"/> wrote: the log and length the index's commit must name.</summary>
+        internal readonly struct Written
         {
-            var r = new Registry();
+            public Written(string log, long length, long live) { Log = log; Length = length; Live = live; }
+            public readonly string Log;
+            public readonly long Length, Live;
+            public string Payload => "{\"documents\":\"" + Log + "\",\"length\":" + Length.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+
+        /// <summary>A log holds at least this much out of use before it is written anew.</summary>
+        internal const long SlackBytes = 64 * 1024;
+        private const string LogPrefix = "documents-", LogSuffix = ".log";
+
+        // held to change the documents and to read them outside a commit; nothing else is locked under it
+        private readonly object _gate = new object();
+        private readonly SortedDictionary<string, Entry> _docs = new SortedDictionary<string, Entry>(StringComparer.Ordinal);
+        private readonly Dictionary<long, string> _byNo = new Dictionary<long, string>();
+        /// <summary>The log the index names (null: none yet) and its committed length.</summary>
+        private string? _log;
+        private long _length;
+        /// <summary>The bytes of the log's lines in use.</summary>
+        private long _live;
+
+        /// <summary>No documents, over an index whose commit payload is <paramref name="payload"/>.</summary>
+        public Registry(string? payload) { Payload = payload; }
+
+        /// <summary>The commit payload these documents belong to.</summary>
+        public string? Payload { get; private set; }
+
+        public int Count { get { lock (_gate) return _docs.Count; } }
+
+        /// <summary>The documents were read from the payload itself, where they were before the log.</summary>
+        public bool InPayload => _log == null && Count > 0;
+
+        /// <summary>The documents a commit payload names (null = none). Anything else is an older layout or a damaged
+        /// log: needs a rebuild. Throws <see cref="FileNotFoundException"/> when the log is not there.</summary>
+        public static Registry Read(string directory, string? payload)
+        {
+            var r = new Registry(payload);
             if (string.IsNullOrEmpty(payload)) return r;
             try
             {
                 using var doc = JsonDocument.Parse(payload!);
-                var docs = doc.RootElement.GetProperty("docs");
-                foreach (var d in docs.EnumerateObject())
+                // before the log the payload held every document; the first writer moves them (OpenWriter)
+                if (doc.RootElement.TryGetProperty("docs", out var docs))
                 {
-                    var v = d.Value;
-                    var e = new Entry
-                    {
-                        Stored = !v.TryGetProperty("stored", out var st) || st.GetBoolean(),
-                        No = v.GetProperty("no").GetInt64(),
-                        Stamp = v.GetProperty("stamp").GetString() ?? "",
-                        Lines = v.GetProperty("lines").GetInt64(),
-                    };
-                    // a run's reference is its optional third entry (registries before it have two)
-                    foreach (var run in v.GetProperty("loc").EnumerateArray())
-                        e.Loc.Add((run[0].GetInt64(), run[1].GetInt64(), run.GetArrayLength() > 2 ? run[2].GetString() : null));
-                    r.Docs[d.Name] = e;
-                    r._byNo[e.No] = d.Name;
+                    foreach (var d in docs.EnumerateObject()) r.Set(d.Name, ReadEntry(d.Value));
+                    return r;
+                }
+                r._log = doc.RootElement.GetProperty("documents").GetString() ?? throw new FormatException("no log name");
+                r._length = doc.RootElement.GetProperty("length").GetInt64();
+                using var log = new FileStream(Path.Combine(directory, r._log), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                foreach (var line in LogLines(log, r._length))
+                {
+                    using var json = JsonDocument.Parse(line);
+                    var v = json.RootElement;
+                    string path = v.GetProperty("path").GetString() ?? throw new FormatException("a document without a path");
+                    Entry? e = v.TryGetProperty("gone", out _) ? null : ReadEntry(v);
+                    if (e != null) e.Bytes = line.Length + 1;
+                    r.Set(path, e);
                 }
             }
             catch (Exception ex) when (ex is JsonException || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
             {
-                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + "the user index's documents registry is of an older layout", EngineErrorKind.NeedsRebuild);
+                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + "the user index's documents registry is of an older layout or damaged: " + ex.Message, EngineErrorKind.NeedsRebuild);
             }
             return r;
         }
 
-        public string ToJson()
+        /// <summary>The lines in the first <paramref name="length"/> bytes; each is valid until the next is asked.</summary>
+        private static IEnumerable<ReadOnlyMemory<byte>> LogLines(Stream log, long length)
         {
-            using var ms = new MemoryStream();
-            using (var w = new Utf8JsonWriter(ms))
+            var buffer = new byte[1 << 16];
+            int from = 0, have = 0;
+            while (true)
+            {
+                int end = Array.IndexOf(buffer, (byte)'\n', from, have);
+                if (end >= 0)
+                {
+                    yield return new ReadOnlyMemory<byte>(buffer, from, end - from);
+                    have -= end + 1 - from;
+                    from = end + 1;
+                    continue;
+                }
+                if (length == 0)
+                {
+                    if (have > 0) throw new FormatException("the documents log ends inside a line");
+                    yield break;
+                }
+                if (from > 0)
+                {
+                    Buffer.BlockCopy(buffer, from, buffer, 0, have);
+                    from = 0;
+                }
+                if (have == buffer.Length) Array.Resize(ref buffer, have * 2);
+                int read = log.Read(buffer, have, (int)Math.Min(length, buffer.Length - have));
+                if (read <= 0) throw new FormatException("the documents log is shorter than the index's commit says");
+                have += read;
+                length -= read;
+            }
+        }
+
+        private static Entry ReadEntry(JsonElement v)
+        {
+            var e = new Entry
+            {
+                Stored = !v.TryGetProperty("stored", out var st) || st.GetBoolean(),
+                No = v.GetProperty("no").GetInt64(),
+                Stamp = v.GetProperty("stamp").GetString() ?? "",
+                Lines = v.GetProperty("lines").GetInt64(),
+            };
+            // a run's reference is its optional third entry
+            foreach (var run in v.GetProperty("loc").EnumerateArray())
+                e.Loc.Add((run[0].GetInt64(), run[1].GetInt64(), run.GetArrayLength() > 2 ? run[2].GetString() : null));
+            return e;
+        }
+
+        /// <summary>Puts (null: removes) a document; the caller holds the gate or owns the registry alone.</summary>
+        private void Set(string path, Entry? e)
+        {
+            if (_docs.TryGetValue(path, out var was))
+            {
+                _live -= was.Bytes;
+                _docs.Remove(path);
+                // the number may have gone to another document changed in the same commit
+                if (_byNo.TryGetValue(was.No, out var holder) && holder == path) _byNo.Remove(was.No);
+            }
+            if (e == null) return;
+            _live += e.Bytes;
+            _docs[path] = e;
+            _byNo[e.No] = path;
+        }
+
+        /// <summary>Writes the changed documents (null: deleted) to the log, flushed to the disk, for the index's
+        /// commit to name; nothing here changes until <see cref="Apply"/>. <paramref name="newLog"/>: into a new log,
+        /// with every other document. Called, as <see cref="Apply"/>, under the index's commit gate: nothing else
+        /// changes the documents, so searches read on while the disk writes.</summary>
+        public Written Write(string directory, IReadOnlyDictionary<string, Entry?> changes, bool newLog)
+        {
+            using var lines = new MemoryStream();
+            long live = _live;
+            foreach (var kv in changes)
+            {
+                if (_docs.TryGetValue(kv.Key, out var was)) live -= was.Bytes;
+                else if (kv.Value == null) continue;   // put and deleted since the last commit
+                WriteLine(lines, kv.Key, kv.Value);
+                if (kv.Value != null) live += kv.Value.Bytes;
+            }
+            if (_log == null || newLog || _length + lines.Length > 2 * live + SlackBytes) return WriteNew(directory, changes);
+            if (lines.Length > 0)
+            {
+                using var log = new FileStream(Path.Combine(directory, _log), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                if (log.Length < _length) throw new IOException("the user index's documents log is shorter than its last commit");
+                log.SetLength(_length);   // what a commit that did not land left behind
+                log.Seek(0, SeekOrigin.End);
+                lines.WriteTo(log);
+                log.Flush(flushToDisk: true);
+            }
+            return new Written(_log, _length + lines.Length, live);
+        }
+
+        private Written WriteNew(string directory, IReadOnlyDictionary<string, Entry?> changes)
+        {
+            string name = LogPrefix + Guid.NewGuid().ToString("N") + LogSuffix;
+            using var log = new FileStream(Path.Combine(directory, name), FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            using var line = new MemoryStream();
+            void Add(string path, Entry e)
+            {
+                line.SetLength(0);
+                WriteLine(line, path, e);
+                line.WriteTo(log);
+            }
+            foreach (var kv in _docs)
+                if (!changes.ContainsKey(kv.Key)) Add(kv.Key, kv.Value);
+            foreach (var kv in changes)
+                if (kv.Value != null) Add(kv.Key, kv.Value);
+            log.Flush(flushToDisk: true);
+            return new Written(name, log.Length, log.Length);
+        }
+
+        private static void WriteLine(MemoryStream to, string path, Entry? e)
+        {
+            long start = to.Length;
+            using (var w = new Utf8JsonWriter(to))
             {
                 w.WriteStartObject();
-                w.WriteStartObject("docs");
-                foreach (var kv in Docs)
+                w.WriteString("path", path);
+                if (e == null) w.WriteBoolean("gone", true);
+                else
                 {
-                    w.WriteStartObject(kv.Key);
-                    w.WriteBoolean("stored", kv.Value.Stored);
-                    w.WriteNumber("no", kv.Value.No);
-                    w.WriteString("stamp", kv.Value.Stamp);
-                    w.WriteNumber("lines", kv.Value.Lines);
+                    w.WriteBoolean("stored", e.Stored);
+                    w.WriteNumber("no", e.No);
+                    w.WriteString("stamp", e.Stamp);
+                    w.WriteNumber("lines", e.Lines);
                     w.WriteStartArray("loc");
-                    foreach (var r in kv.Value.Loc)
+                    foreach (var r in e.Loc)
                     {
                         w.WriteStartArray();
                         w.WriteNumberValue(r.First);
@@ -661,82 +946,95 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                         w.WriteEndArray();
                     }
                     w.WriteEndArray();
-                    w.WriteEndObject();
                 }
                 w.WriteEndObject();
-                w.WriteEndObject();
             }
-            return Encoding.UTF8.GetString(ms.ToArray());
+            to.WriteByte((byte)'\n');
+            if (e != null) e.Bytes = to.Length - start;
         }
 
-        public Registry Copy()
+        /// <summary>The index's commit named <paramref name="written"/>: its changes are the committed documents now.</summary>
+        public void Apply(IReadOnlyDictionary<string, Entry?> changes, Written written)
         {
-            var r = new Registry();
-            foreach (var kv in Docs)
+            lock (_gate)
             {
-                r.Docs[kv.Key] = kv.Value.Copy();
-                r._byNo[kv.Value.No] = kv.Key;
+                foreach (var kv in changes) Set(kv.Key, kv.Value);
+                _log = written.Log;
+                _length = written.Length;
+                _live = written.Live;
+                Payload = written.Payload;
             }
-            return r;
         }
 
-        public List<UserDocumentInfo> Infos() =>
-            Docs.Select(kv => new UserDocumentInfo
+        /// <summary>Deletes the logs the index no longer names (replaced ones, and new ones whose commit did not
+        /// land). Only with the index's writer open. One that is held stays until the next writer.</summary>
+        public void DeleteOtherLogs(string directory)
+        {
+            if (_log == null) return;
+            foreach (string file in System.IO.Directory.GetFiles(directory, LogPrefix + "*" + LogSuffix))
             {
-                Path = kv.Key, Stamp = kv.Value.Stamp, BookId = UserSpaceIndex.IdBase + kv.Value.No,
-                Lines = kv.Value.Lines, Stored = kv.Value.Stored,
-            }).OrderBy(d => d.BookId).ToList();
+                if (string.Equals(Path.GetFileName(file), _log, StringComparison.OrdinalIgnoreCase)) continue;
+                try { File.Delete(file); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        public Entry? Find(string path)
+        {
+            lock (_gate) return _docs.TryGetValue(path, out var e) ? e : null;
+        }
+
+        /// <summary>The path of the document with number <paramref name="no"/>, or null.</summary>
+        public string? PathOf(long no)
+        {
+            lock (_gate) return _byNo.TryGetValue(no, out var path) ? path : null;
+        }
+
+        /// <summary>Every document's number and path.</summary>
+        public List<(long No, string Path)> Numbers()
+        {
+            lock (_gate) return _docs.Select(kv => (kv.Value.No, kv.Key)).ToList();
+        }
+
+        public List<UserDocumentInfo> Infos()
+        {
+            lock (_gate)
+                return _docs.Select(kv => new UserDocumentInfo
+                {
+                    Path = kv.Key, Stamp = kv.Value.Stamp, BookId = UserSpaceIndex.IdBase + kv.Value.No,
+                    Lines = kv.Value.Lines, Stored = kv.Value.Stored,
+                }).OrderBy(d => d.BookId).ToList();
+        }
 
         public UserLineSource? Resolve(long lineId)
         {
             if (!UserSpaceIndex.IsUserId(lineId)) return null;
             long rel = lineId - UserSpaceIndex.IdBase;
             long no = rel >> UserSpaceIndex.LineBits, line = rel & ((1L << UserSpaceIndex.LineBits) - 1);
-            if (!_byNo.TryGetValue(no, out var key)) return null;
-            var e = Docs[key];
+            string? key;
+            Entry e;
+            lock (_gate)
+            {
+                if (!_byNo.TryGetValue(no, out key)) return null;
+                e = _docs[key];
+            }
+            // a committed document's entry never changes (a new version is a new entry)
             if (line >= e.Lines) return null;
             return new UserLineSource { Path = key, Locator = e.LocatorOf(line), Line = line, Stored = e.Stored, Reference = e.ReferenceOf(line) };
         }
 
-        /// <summary>Records the document at <paramref name="path"/> (normalized) with no lines yet; returns its
-        /// number and the number it had when it replaces one. The number comes from the path AND the stamp (issue
-        /// #55 item 208), so a new version of a file has another number than the old one, also when the old one was
-        /// deleted and committed first: a hit of a search opened before resolves to nothing (a stale hit, never the
-        /// new version's line). A replaced document never keeps its number, whatever the stamp. The number is salted
-        /// until it is free here and, through <paramref name="taken"/>, in every other open user index.</summary>
-        public (long No, long? Old) Put(string path, string stamp, bool stored, Func<long, string, bool> taken)
-        {
-            long? old = Docs.TryGetValue(path, out var was) ? was.No : (long?)null;
-            long no;
-            ulong salt = 0;
-            while (true)
-            {
-                no = UserSpaceIndex.DocNumber(path, stamp, salt);
-                if (no != old && !_byNo.ContainsKey(no) && !taken(no, path)) break;
-                if (++salt > 100_000) throw new SeforimEngineException("no free document number for this path");
-            }
-            if (old.HasValue) _byNo.Remove(old.Value);
-            Docs[path] = new Entry { Stored = stored, No = no, Stamp = stamp, Lines = 0 };
-            _byNo[no] = path;
-            return (no, old);
-        }
-
         /// <summary>The book ids of the documents under <paramref name="prefix"/> (a folder or a file path,
         /// whole segments; empty = every document).</summary>
-        public IEnumerable<long> BooksUnder(string prefix)
+        public List<long> BooksUnder(string prefix)
         {
             string p = UserSpaceIndex.NormalizePath(prefix ?? "");
-            foreach (var kv in Docs)
-                if (p.Length == 0 || kv.Key == p || (kv.Key.StartsWith(p, StringComparison.Ordinal) && kv.Key[p.Length] == '/'))
-                    yield return UserSpaceIndex.IdBase + kv.Value.No;
-        }
-
-        public long? Remove(string path)
-        {
-            if (!Docs.TryGetValue(path, out var e)) return null;
-            Docs.Remove(path);
-            _byNo.Remove(e.No);
-            return e.No;
+            var books = new List<long>();
+            lock (_gate)
+                foreach (var kv in _docs)
+                    if (p.Length == 0 || kv.Key == p || (kv.Key.StartsWith(p, StringComparison.Ordinal) && kv.Key[p.Length] == '/'))
+                        books.Add(UserSpaceIndex.IdBase + kv.Value.No);
+            return books;
         }
     }
 
@@ -790,6 +1088,27 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             lock (Gate) SyncLocked(uid, reg);
         }
 
+        /// <summary>After a commit or a rollback of <paramref name="uid"/>: of the numbers it
+        /// <paramref name="touched"/> since the last commit, the ones no committed document has are free again.
+        /// Costs by those numbers, not by the documents of the open indexes (issue #55 item 209).</summary>
+        public static void Settle(long uid, IEnumerable<long> touched, Registry committed)
+        {
+            lock (Gate)
+                foreach (long no in touched)
+                {
+                    if (committed.PathOf(no) != null) continue;
+                    if (ByUid.TryGetValue(uid, out var held)) held.Remove(no);
+                    RemoveLocked(uid, no);
+                }
+        }
+
+        private static void RemoveLocked(long uid, long no)
+        {
+            if (!Pool.TryGetValue(no, out var v)) return;
+            v.RemoveAll(e => e.Uid == uid);
+            if (v.Count == 0) Pool.Remove(no);
+        }
+
         public static void Drop(long uid)
         {
             lock (Gate) DropLocked(uid);
@@ -799,11 +1118,11 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         {
             DropLocked(uid);
             var held = Held(uid);
-            foreach (var kv in reg.Docs)
+            foreach (var (no, path) in reg.Numbers())
             {
-                if (!Pool.TryGetValue(kv.Value.No, out var v)) Pool[kv.Value.No] = v = new List<(long, string)>();
-                v.Add((uid, kv.Key));
-                held.Add(kv.Value.No);
+                if (!Pool.TryGetValue(no, out var v)) Pool[no] = v = new List<(long, string)>();
+                v.Add((uid, path));
+                held.Add(no);
             }
         }
 
@@ -811,12 +1130,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         {
             if (!ByUid.TryGetValue(uid, out var held)) return;
             ByUid.Remove(uid);
-            foreach (long no in held)
-            {
-                if (!Pool.TryGetValue(no, out var v)) continue;
-                v.RemoveAll(e => e.Uid == uid);
-                if (v.Count == 0) Pool.Remove(no);
-            }
+            foreach (long no in held) RemoveLocked(uid, no);
         }
     }
 }

@@ -58,6 +58,7 @@ namespace SeforimSearch.Demo
                 ("coordinator (Core drop-in): build, progress, status, search, lines, reset, DB change", CoordinatorLifecycle),
                 ("related forms (Core's '+' / '=' rewrite): artifact lookup, markers", RelatedForms),
                 ("user index set (issue #44): union of user indexes, path prefix, stored / not stored text, FM", UserSpaceIndexSetTest),
+                ("user index registry (issue #55 item 209): a commit writes its own documents, a kill before the commit, the old form, log growth", UserRegistryTest),
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
                 ("scope keys (C ABI 44): a caller's key, the lookups", ScopeKeysTest),
                 ("lines built of parts (C ABI 83): a line with its parts is one document, no phrase spans two parts, off = unchanged", TextPartsTest),

@@ -209,9 +209,14 @@ path rules; the process-wide number pool; the rebuild of an older layout) is eac
 code: C# `kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs` (`UserSpaceIndex`,
 `UserSpaceWriter`, `UserSpaceIndexSet`, `UserSpaceIndex.AttachTo(library, users)`), Dart
 `otzaria/lib/user_index.dart` (`UserIndex` on a
-`SearchWorker`; it moves to `otzaria/lib` with the rest of `db/`). Both write the registry as
-`{"docs":{path:{"stored","no","stamp","lines","loc":[[first line, locator]...]}}}`; an index
-whose payload is not that (one written before stage 11) or whose stored `schema_spec.json` field
+`SearchWorker`; it moves to `otzaria/lib` with the rest of `db/`). Dart writes the registry as
+`{"docs":{path:{"stored","no","stamp","lines","loc":[[first line, locator]...]}}}`. C# keeps it in a log
+beside the index, a JSON line per document put or deleted, and the payload is
+`{"documents":"documents-(id).log","length":N}`: a commit writes the documents it changed (issue #55 item 209).
+The lines are flushed past the length the index names before the commit names the new one, so a process
+that ends in between leaves the last commit's documents; a log more than half out of use is written anew
+under a new name. A C# index with the documents in its payload (before the log) is read, and its first
+writer moves them to a log. An index whose payload is none of these (one written before stage 11) or whose stored `schema_spec.json` field
 names do not start with the fields declared now is created fresh (`rebuilt` true): a stamp-based
 sync re-puts every file. C# also rebuilds an index that holds lines but no registry in its host
 payload (the engine's own user documents kept it in a payload section, which hosts do not read:
@@ -3193,8 +3198,8 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   and per-line locators (a PDF page, a FastDocView paragraph number).
   `delete_documents(paths)`, `LineIndex::documents()` (path, stamp, lines,
   stored). The registry (path -> number, stamp, locators, stored flag) is in
-  the user index's commit payload, so it lands atomically
-  with the lines. All of it is the apps' code (stage 11).
+  the user index's commit payload (Dart) or in a log whose committed length is the payload (C#), so it lands
+  atomically with the lines. All of it is the apps' code (stage 11).
 - **Streamed put** (ABI 55): `begin_document(path, stamp, store_text)` ->
   book id, `add_document_lines(batch)` (indexes and `scope_key` continue over
   the whole document), `end_document()`; the same result as one

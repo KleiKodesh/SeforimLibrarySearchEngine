@@ -204,10 +204,10 @@ final class _Held {
   int get bytes =>
       lines.bytes +
       next.bytes +
-      groups.values.fold(0, (n, g) => n + g.bytes) +
+      groups.values.fold<int>(0, (n, g) => n + g.bytes) +
       _books.lengthInBytes +
       _bookHits.lengthInBytes +
-      terms.fold(0, (n, t) => n + 2 * t.length) +
+      terms.fold<int>(0, (n, t) => n + 2 * t.length) +
       (matcher?.length ?? 0);
 }
 

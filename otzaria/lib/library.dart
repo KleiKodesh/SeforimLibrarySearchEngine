@@ -242,13 +242,33 @@ final class SeforimLibrary {
   }
 
   /// Detaches and closes the user index. A running search ends with
-  /// [SearchEndedError].
+  /// [SearchEndedError]; rows being read are read to their end first, and a
+  /// search or rows asked for meanwhile wait for it.
   Future<void> closeUserIndex() async {
-    await _endSearches('the user index was closed');
-    _userTitles = null;
-    final u = _user;
-    _user = null;
-    await u?.close();
+    await _userIndexClosed();
+    final closing = _userClosing = Completer<void>();
+    try {
+      await _endSearches('the user index was closed');
+      if (_rowsRead case final reading?) await reading.future;
+      _userTitles = null;
+      final u = _user;
+      _user = null;
+      await u?.close();
+    } finally {
+      _userClosing = null;
+      closing.complete();
+    }
+  }
+
+  /// Set while [closeUserIndex] runs: nothing starts then, since its user
+  /// lines would be hits without texts.
+  Completer<void>? _userClosing;
+
+  /// Waits while the user index is being closed.
+  Future<void> _userIndexClosed() async {
+    for (var closing = _userClosing; closing != null; closing = _userClosing) {
+      await closing.future;
+    }
   }
 
   /// The open user index (null without one).
@@ -471,9 +491,11 @@ final class SeforimLibrary {
 
   Future<void> _run(_SearchRun run, StreamController<ResultList> out, SearchOptions options, Grouping? grouping,
       int maxRows, SnippetMatchMode matchMode) async {
+    await _userIndexClosed();
     _runs.add(run);
     try {
       if (_closed) throw SearchEndedError('the library is closed');
+      run.check();
       final show = (contextWords: options.contextWords, matchMode: matchMode, reference: options.hitReference);
       final request = _requestKey(options);
       final kept = await _heldFor(request, options.sources, run);
@@ -510,7 +532,8 @@ final class SeforimLibrary {
       run.check();
       out.add(list(true));
     } catch (e, st) {
-      out.addError(e, st); // dropped when the listener cancelled
+      // dropped when the listener cancelled; ending a search cancels the engine
+      out.addError(run._ended ?? e, st);
     } finally {
       _runs.remove(run);
       run._finished.complete();
@@ -686,6 +709,7 @@ final class SeforimLibrary {
   /// search stopped before its end, and after [close].
   Future<List<SearchHit>> rows(ResultList list, int from, int count) async {
     if (from < 0 || count < 0) throw RangeError('rows from $from, count $count');
+    await _userIndexClosed();
     if (_closed) throw SearchEndedError('the library is closed');
     final end = count < list.length - from ? from + count : list.length;
     if (from >= end) return const [];
@@ -1057,6 +1081,7 @@ final class SeforimLibrary {
   /// read and closes the library: no [ResultList] of it gives rows any more.
   Future<void> close() async {
     _closed = true;
+    await _userIndexClosed();
     await _endSearches('the library is closed');
     if (_rowsRead case final reading?) await reading.future;
     _recent.clear();

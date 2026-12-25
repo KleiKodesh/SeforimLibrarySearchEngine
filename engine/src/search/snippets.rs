@@ -645,9 +645,11 @@ impl SnippetWindowLocator {
         self.positioned = false;
         let ctx = self.context_words;
         let last_line = occurrences.iter().rposition(|o| !o.is_empty());
-        // the last position a window or its context can use, in the last
-        // line holding an occurrence (one more word keeps the end exact)
-        let limit = last_line.map(|k| occurrences[k].last().unwrap().0 as usize + ctx + 1);
+        // a window's context is counted in words, not positions (a line's next
+        // part starts far on, `LINE_PART_GAP`): the scan stops `ctx + 2` words
+        // past the last occurrence, as `tokenize_through_window`
+        let last = last_line.map(|k| occurrences[k].last().unwrap().0 as usize);
+        let mut after = 0usize;
         let token_terms = &mut self.token_terms;
         token_terms.clear();
         let mut bad = false;
@@ -696,7 +698,10 @@ impl SnippetWindowLocator {
                 j += 1;
             }
             token_terms.push(id);
-            !(Some(k) == last_line && limit.is_some_and(|l| local > l))
+            if Some(k) == last_line && last.is_some_and(|l| local > l) {
+                after += 1;
+            }
+            after < ctx.saturating_add(2)
         });
         if bad || !close_rest(occurrences.get(k).copied().unwrap_or(&[]), &mut ptr, &mut seen) {
             return false;
@@ -3956,7 +3961,13 @@ impl SnippetSession {
         } else {
             texts.iter().map(|&(t, _)| (t, None)).collect()
         };
-        self.run_many(&items, |m, n, l, t| locate_with(m, n, l, t).is_some())
+        self.run_many(&items, |m, n, l, t| {
+            // only whether it passes: no window's words are gathered
+            l.set_window_terms(false);
+            let passes = locate_with(m, n, l, t).is_some();
+            l.set_window_terms(true);
+            passes
+        })
     }
 
     /// Matcher `i`'s snippet with its marks' and window words' term ordinals

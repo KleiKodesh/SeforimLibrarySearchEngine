@@ -432,4 +432,96 @@ void main() {
       await expectLater(lib.search(words()).last, throwsA(isA<SearchEndedError>()));
     }
   });
+
+  /// Holds the reads of line texts of [source] until the returned `release`;
+  /// `reached` completes when one waits.
+  ({Future<void> reached, void Function() release}) holdTexts(RecordingSource source) {
+    final reached = Completer<void>(), hold = Completer<void>();
+    source
+      ..hold = hold.future
+      ..onTexts = (_) {
+        if (!reached.isCompleted) reached.complete();
+      };
+    return (
+      reached: reached.future,
+      release: () {
+        source
+          ..hold = null
+          ..onTexts = null;
+        hold.complete();
+      }
+    );
+  }
+
+  // Catches: a search started while the user index closes, which finds user
+  // lines and no texts for them, and is then held as the whole result of the
+  // unchanged user index when it is opened again.
+  test('a search asked for while the user index closes runs after it', () async {
+    final (lib, source) = await openWithUser();
+    final userDir = '${tmp.path}/user-${opened - 1}';
+    try {
+      SearchOptions options() => SearchOptions(lineRegex: r'/^w1 /');
+      final whole = await lib.search(options()).last;
+      final ofUser = (await lib.rows(whole, 0, whole.length)).where((h) => h.userSource != null).length;
+      expect(ofUser, greaterThan(0));
+      await lib.releaseMemory();
+
+      final held = holdTexts(source);
+      final ended = expectLater(lib.search(options()), emitsThrough(emitsError(isA<SearchEndedError>())));
+      await held.reached;
+      final closing = lib.closeUserIndex();
+      final during = lib.search(options()).last;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      held.release();
+      await closing;
+      await ended;
+      expect((await during).hitCount, whole.hitCount - ofUser);
+
+      await lib.openUserIndex(userDir);
+      expect((await lib.search(options()).last).hitCount, whole.hitCount);
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: the engine's own cancel error for a search the library ended.
+  test('a search ended inside the engine says it was ended, not cancelled', () async {
+    final (lib, _) = await open(large: true);
+    try {
+      var ended = 0;
+      for (var round = 0; round < 40; round++) {
+        await lib.releaseMemory();
+        final result = lib.search(words()).last.then<Object>((l) => l, onError: (Object e) => e);
+        // the first rounds before the engine starts, the others further on
+        if (round >= 10) await Future<void>.delayed(Duration(microseconds: (round - 10) * 100));
+        await lib.closeUserIndex();
+        final got = await result;
+        expect(got, anyOf(isA<ResultList>(), isA<SearchEndedError>()));
+        if (got is SearchEndedError) ended++;
+      }
+      expect(ended, greaterThan(0));
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // Catches: user rows read as empty lines, or from a closed index.
+  test('closing the user index waits for the rows being read', () async {
+    final (lib, source) = await openWithUser();
+    try {
+      final list = await lib.search(words()).last;
+      final held = holdTexts(source);
+      final reading = lib.rows(list, 0, list.length);
+      await held.reached;
+      final closing = lib.closeUserIndex();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      held.release();
+      final user = (await reading).where((h) => h.userSource != null).toList();
+      expect(user, isNotEmpty);
+      expect(user.map((h) => h.text), everyElement(contains('alpha')));
+      await closing;
+    } finally {
+      await lib.close();
+    }
+  });
 }

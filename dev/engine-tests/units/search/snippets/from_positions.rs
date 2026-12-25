@@ -776,7 +776,7 @@ fn the_best_of_equally_tight_windows() {
     let pool = [W[0], prefixed.as_str(), W[1], W[5]];
     let mut r = Lcg(31);
     let texts: Vec<String> =
-        (0..600).map(|_| (0..2 + r.next(9)).map(|_| pool[r.next(4)]).collect::<Vec<_>>().join(" ")).collect();
+        (0..1500).map(|_| (0..2 + r.next(9)).map(|_| pool[r.next(4)]).collect::<Vec<_>>().join(" ")).collect();
     let (_dir, index) = index_of(&texts, true);
     let groups = format!(
         "\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"context_words\":0,\"word_windows\":true",

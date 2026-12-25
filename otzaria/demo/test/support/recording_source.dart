@@ -15,6 +15,9 @@ class RecordingSource implements SeforimDataSource {
 
   /// Called before a read of line texts, with how many it reads.
   void Function(int lines)? onTexts;
+
+  /// A read of line texts waits for this one.
+  Future<void>? hold;
   @override
   FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) {
     reads++;
@@ -22,6 +25,7 @@ class RecordingSource implements SeforimDataSource {
     onTexts?.call(ids.length);
     if (ids.length > largestRead) largestRead = ids.length;
     texts.addAll(ids);
+    if (hold case final hold?) return hold.then((_) => inner.lineTexts(ids));
     return inner.lineTexts(ids);
   }
 

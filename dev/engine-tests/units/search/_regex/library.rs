@@ -258,6 +258,73 @@ fn many_lines(dir: &std::path::Path, n: usize) -> LineIndex {
     index
 }
 
+/// A line regex in catalog and generation order over several segments with deleted lines and an
+/// attached index, whole, within books and resumed: exactly the live matching lines, in the order
+/// (generation, then position), for a few generations and for one per book; and its first page
+/// reads a page's worth of candidates, not every line (issue #55 items 45, 61). Catches: a segment
+/// or the attached index left out or read after the others, a deleted line given back, generations
+/// out of order, every candidate collected and sorted before the first hit.
+#[test]
+fn line_regex_orders_stream_on_every_layout() {
+    const N: u64 = 24_000;
+    let (short, long) = ("\u{05d0}\u{05d1}\u{05d2} \u{05d3}\u{05d4}\u{05d5}", "\u{05d3}\u{05d4}\u{05d5} \u{05d0}\u{05d1}\u{05d2} \u{05d9}\u{05db}\u{05dc}");
+    let text = |i: u64| if i % 3 == 0 { short } else { long };
+    let deleted = |i: u64| i % 13 == 6;
+    // position i, book i / 100; every fifth book in the attached index
+    let dir = tempfile::tempdir().unwrap();
+    let add = |index: &LineIndex, gone: Vec<u64>, keep: &dyn Fn(u64) -> bool| {
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.no_merges();
+        gone.into_iter().for_each(|i| w.delete(i));
+        for i in (0..N).filter(|&i| keep(i)) {
+            let line = LineDoc { line_id: i, position: i, book_id: i / 100, text: text(i).into(), scope_key: None, no_cross: false, extra: Vec::new() };
+            w.add(&line).unwrap();
+        }
+        w.commit(None).unwrap();
+    };
+    let index = LineIndex::create_sample(&dir.path().join("library"), IndexOptions::default()).unwrap();
+    let theirs = |i: u64| (i / 100) % 5 == 2;
+    add(&index, Vec::new(), &|i| !theirs(i) && i % 2 == 0);
+    add(&index, (0..N).filter(|&i| i % 2 == 0 && deleted(i)).collect(), &|i| !theirs(i) && i % 2 == 1 && !deleted(i));
+    let peer = LineIndex::create_sample(&dir.path().join("peer"), IndexOptions::default()).unwrap();
+    add(&peer, Vec::new(), &|i| theirs(i) && !deleted(i));
+    index.attach_peers(vec![std::sync::Arc::new(peer)]).unwrap();
+
+    let few = |b: u64| (b % 4 != 0).then_some((b % 3) as u32);
+    let each = |b: u64| (b % 4 != 0).then_some(((b * 77) % 241) as u32);
+    let none = |_: u64| None;
+    let generations: [&dyn Fn(u64) -> Option<u32>; 3] = [&none, &few, &each];
+    // the first pattern matches every line, so every line is a candidate
+    for (n, pattern) in ["/^\\S+ \\S+/", "/^\u{05d0}\u{05d1}\u{05d2} /"].into_iter().enumerate() {
+        for (k, generation) in generations.iter().enumerate() {
+            for (books, after) in [(None, None), (Some((0..240).filter(|b| b % 7 != 1).collect::<Vec<u64>>()), None), (None, Some(9_876))] {
+                let mut want: Vec<u64> = (0..N)
+                    .filter(|&i| !deleted(i) && (n == 0 || text(i) == short))
+                    .filter(|&i| books.as_ref().is_none_or(|b| b.contains(&(i / 100))) && after.is_none_or(|a| i > a))
+                    .collect();
+                want.sort_by_key(|&i| (generation(i / 100).map_or(u64::MAX, u64::from), i));
+                let options = SearchOptions {
+                    order: if k == 0 { ResultsOrder::Catalog } else { ResultsOrder::Generation },
+                    book_generations: (0..240).filter_map(|b| generation(b).map(|g| (b, g))).collect(),
+                    books: books.clone(),
+                    after_position: after,
+                    ..regex(pattern)
+                };
+                let at = format!("{pattern}, order {k}, books {}, after {after:?}", books.is_some());
+                let before = index.hits_read();
+                let mut r = index.search_options_streaming(&options, None).unwrap();
+                let read = index.hits_read() - before;
+                assert!(!r.hits.is_empty() && read <= 4_096, "{at}: {read} candidates for the first page");
+                r.pull(usize::MAX, None).unwrap();
+                let texts: Vec<&str> = r.hits.iter().map(|h| text(h.line_id)).collect();
+                let found = r.session.try_locate_many(&texts).unwrap();
+                let got: Vec<u64> = r.hits.iter().zip(&found).filter(|(_, s)| s.is_some()).map(|(h, _)| h.line_id).collect();
+                assert!(got == want, "{at}: {} lines, {} expected", got.len(), want.len());
+            }
+        }
+    }
+}
+
 /// Counts every hit as a host does (texts in hit order), pulling as it goes.
 fn count_all(r: &mut SearchResult) {
     let mut counted = 0;

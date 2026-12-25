@@ -90,14 +90,29 @@ const PARALLEL_COLLECT_MIN_DOCS: usize = 256 * 1024;
 /// are all scored at once (in parallel, it costs little).
 const BOUNDED_SCAN_LIMIT: usize = 8 * crate::search::searcher::streamed_hits::FIRST_CHUNK;
 
-/// An order of whole groups of books (see [`LineIndex::generation_groups`]) streams group by
-/// group only up to this many groups (each group is a scan of its own); more are collected
-/// and sorted.
-const ORDER_GROUPS_MAX: usize = 64;
+/// A generation order reads generations with few lines together, as one band sorted whole: the
+/// first band up to this many docs, each next one up to 4 times more, at most
+/// [`BAND_DOCS_MAX`]. So a band costs about what was read before it, and an order of thousands of
+/// generations (one per book) opens the query's postings a few times, not once per generation.
+const FIRST_BAND_DOCS: u64 = 4096;
+const BAND_DOCS_MAX: u64 = 1 << 20;
 
-/// Groups of books in a search's order, each scanned in catalog order: each group's scope (its
-/// books within the request's scope) and its doc ranges in the catalog-ordered segment.
-pub(crate) type OrderGroups = std::collections::VecDeque<(Option<Arc<HitScope>>, Vec<(DocId, DocId)>)>;
+/// Per segment, the doc ranges a scan reads (inclusive, sorted, disjoint); None: all of it.
+pub(crate) type SegmentRanges = Vec<Option<Vec<(DocId, DocId)>>>;
+
+/// A group of books in a search's order, scanned in catalog order in every segment.
+pub(crate) struct OrderGroup {
+    /// The filter of the hits found in `ranges`.
+    pub(crate) scan: Option<Arc<HitScope>>,
+    /// The group's books within the request's scope: the cross-line pass's filter.
+    pub(crate) books: Option<Arc<HitScope>>,
+    pub(crate) ranges: SegmentRanges,
+    /// Several generations read together: the group's hits are sorted before the first goes out.
+    pub(crate) mixed: bool,
+}
+
+/// A search's order as groups of books, one after the other.
+pub(crate) type OrderGroups = std::collections::VecDeque<OrderGroup>;
 
 /// Every hit of `weight` in `segment` (its ordinal `ord`) from doc `start` on, with its doc, in
 /// doc order. A large segment is collected in doc ranges on the search pool, each with its own
@@ -1146,9 +1161,9 @@ pub struct SearchPaths {
     /// pairs) on the postings' positions (default); false: the hits stay
     /// undecided and the texts the host fetches decide them.
     pub decide_by_positions: bool,
-    /// A catalog-ordered index streams its hits from the scorer in catalog
-    /// order (default); false: every hit is collected first (one cross-line
-    /// pass over every line).
+    /// A catalog or generation order streams its hits from the scorers
+    /// (default); false: every hit is collected first (one cross-line pass
+    /// over every line), the tests' reference.
     pub stream: bool,
     /// A relevance search on a catalog-ordered index with positions scores
     /// only the hits its first places need (the bounded scan, default);
@@ -1213,6 +1228,8 @@ pub(crate) struct PlacedCollector {
     pub(crate) keep_docs: bool,
     /// Only positions after this one (see `SearchRequest::after_position`).
     pub(crate) after: Option<u64>,
+    /// Counts the hits taken (`LineIndex::hits_read`).
+    pub(crate) read: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) struct PlacedSegmentCollector {
@@ -1225,6 +1242,7 @@ pub(crate) struct PlacedSegmentCollector {
     /// Relevance order only: keep each hit's doc id.
     keep_docs: bool,
     after: Option<u64>,
+    read: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Collector for PlacedCollector {
@@ -1253,6 +1271,7 @@ impl Collector for PlacedCollector {
             kept: Vec::new(),
             keep_docs: self.keep_docs,
             after: self.after,
+            read: self.read.clone(),
         })
     }
 
@@ -1319,9 +1338,11 @@ impl PlacedSegmentCollector {
         self.kept.clear();
     }
 
-    /// Hits collected and not yet drained.
-    pub(crate) fn collected(&self) -> usize {
-        self.kept.len()
+    /// Whether a chunk of `chunk` hits ends before `doc`: never between two lines on one
+    /// position (two books' until a repack), which the cross-line pass decides together.
+    pub(crate) fn full(&self, chunk: usize, doc: DocId) -> bool {
+        self.kept.len() >= chunk
+            && self.kept.last().is_none_or(|&last| self.columns[0].first(last) != self.columns[0].first(doc))
     }
 
     /// The kept hits with their columns, read in bulk (one block read per
@@ -1329,6 +1350,7 @@ impl PlacedSegmentCollector {
     /// (relevance order only, else empty); the collector is left empty.
     fn take(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
         let docs = std::mem::take(&mut self.kept);
+        self.read.fetch_add(docs.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let read = |c: &Column<u64>| {
             let mut v = vec![None; docs.len()];
             c.first_vals(&docs, &mut v);
@@ -1499,10 +1521,18 @@ impl LineIndex {
     /// `scope` in the catalog-ordered `segment`. Every in-scope doc is
     /// inside them; the collector still checks each hit.
     pub(crate) fn scope_doc_ranges(&self, searcher: &tantivy::Searcher, segment: &SegmentReader, scope: &HitScope) -> Result<Vec<(DocId, DocId)>> {
+        let map = match scope.books {
+            Some(_) => Some(self.book_docs(searcher, segment)?),
+            None => None,
+        };
+        self.scope_doc_ranges_in(segment, scope, map.as_deref())
+    }
+
+    /// [`Self::scope_doc_ranges`] with the segment's book map (needed when `scope` names books).
+    fn scope_doc_ranges_in(&self, segment: &SegmentReader, scope: &HitScope, map: Option<&BookDocs>) -> Result<Vec<(DocId, DocId)>> {
         let max_doc = segment.max_doc();
         let mut out: Vec<(DocId, DocId)> = Vec::new();
-        if let Some(books) = &scope.books {
-            let map = self.book_docs(searcher, segment)?;
+        if let (Some(books), Some(map)) = (&scope.books, map) {
             out.extend(books.iter().filter_map(|b| map.get(b).copied()));
         } else {
             out.push((0, max_doc.saturating_sub(1)));
@@ -1521,57 +1551,129 @@ impl LineIndex {
         Ok(merge_ranges(out))
     }
 
+    /// The streamed scan of a catalog order (one group: the request's scope) or a generation
+    /// order over every segment of `searcher`. Every segment sorts its docs by position (the sort
+    /// role, `crate::index::schema`), so each is read as its scorer goes and the segments are
+    /// merged by position: nothing is collected ahead. The scorers of all segments are built
+    /// here: the walks run in them, and the matched terms are taken before the first hit.
+    pub(crate) fn order_scan(
+        &self,
+        weight: &Arc<dyn tantivy::query::Weight>,
+        searcher: &tantivy::Searcher,
+        collector: &PlacedCollector,
+        request: &SearchRequest,
+        cancel: Option<&CancelToken>,
+    ) -> Result<streamed_hits::Source> {
+        let segments = searcher.segment_readers();
+        let mut starts = Vec::with_capacity(segments.len());
+        let mut first = Vec::with_capacity(segments.len());
+        for segment in segments {
+            CancelToken::check(cancel)?;
+            starts.push(match request.after_position {
+                Some(after) => self.first_doc_after(segment, after)?,
+                None => 0,
+            });
+            // on the search pool: a broad walk splits its dictionary walk there
+            first.push(Some(pool::search_pool().install(|| weight.scorer(segment, 1.0))?));
+        }
+        let scope = collector.scope.as_ref();
+        let (groups, generations) = if request.order == ResultsOrder::Generation {
+            let generations = &request.book_generations;
+            (self.generation_groups(searcher, &starts, scope, generations)?, generations.clone())
+        } else {
+            (OrderGroups::from([self.scope_group(searcher, scope)?]), Vec::new())
+        };
+        let scan = streamed_hits::Scan { weight: weight.clone(), segments: segments.to_vec(), collector: collector.clone(), starts, first };
+        Ok(streamed_hits::Source::groups(scan, groups, generations, None))
+    }
+
+    /// The request's whole scope as one group: the catalog order.
+    fn scope_group(&self, searcher: &tantivy::Searcher, scope: Option<&Arc<HitScope>>) -> Result<OrderGroup> {
+        let ranges = searcher
+            .segment_readers()
+            .iter()
+            .map(|segment| scope.map(|s| self.scope_doc_ranges(searcher, segment, s)).transpose())
+            .collect::<Result<SegmentRanges>>()?;
+        Ok(OrderGroup { scan: scope.cloned(), books: scope.cloned(), ranges, mixed: false })
+    }
+
     /// A generation order's groups (`generations`: `(book_id, generation_order)`, a later pair
-    /// for the same book wins) in the catalog-ordered `segment`: each generation's books,
-    /// lowest first, then the books with none. Within a group the order is the catalog order,
-    /// so the groups one after the other are the generation order. None when there are more
-    /// than [`ORDER_GROUPS_MAX`] groups.
-    pub(crate) fn generation_groups(
+    /// for the same book wins) over `searcher`'s segments, each read from its doc in `starts` on: each
+    /// generation's books, lowest first, then the books with none; within a generation the order
+    /// is the catalog order. Consecutive generations with few docs share one `mixed` group
+    /// ([`FIRST_BAND_DOCS`]).
+    fn generation_groups(
         &self,
         searcher: &tantivy::Searcher,
-        segment: &SegmentReader,
+        starts: &[DocId],
         scope: Option<&Arc<HitScope>>,
         generations: &[(u64, u32)],
-    ) -> Result<Option<OrderGroups>> {
+    ) -> Result<OrderGroups> {
         let rank: std::collections::HashMap<u64, u32> = generations.iter().copied().collect();
-        let mut by: std::collections::BTreeMap<u64, std::collections::HashSet<u64>> = Default::default();
-        for &book in self.book_docs(searcher, segment)?.keys() {
-            by.entry(rank.get(&book).map_or(u64::MAX, |&g| u64::from(g))).or_default().insert(book);
+        let allowed = scope.and_then(|s| s.books.as_ref());
+        let maps = self.book_maps(searcher)?;
+        // each generation's books and the docs its scan goes over
+        let mut by: std::collections::BTreeMap<u64, (std::collections::HashSet<u64>, u64)> = Default::default();
+        for (map, &start) in maps.iter().zip(starts) {
+            for (&book, &(first, last)) in map.iter() {
+                if last < start || allowed.is_some_and(|a| !a.contains(&book)) {
+                    continue;
+                }
+                let generation = by.entry(rank.get(&book).map_or(u64::MAX, |&g| u64::from(g))).or_default();
+                generation.0.insert(book);
+                generation.1 += u64::from(last - first.max(start)) + 1;
+            }
         }
-        if by.len() > ORDER_GROUPS_MAX {
-            return Ok(None);
+        let mut bands: Vec<(std::collections::HashSet<u64>, bool)> = Vec::new();
+        let (mut target, mut room) = (FIRST_BAND_DOCS, 0u64);
+        for (books, docs) in by.into_values() {
+            let fits = docs <= room;
+            if let Some((band, mixed)) = bands.last_mut().filter(|_| fits) {
+                band.extend(books);
+                *mixed = true;
+                room -= docs;
+                continue;
+            }
+            if !bands.is_empty() {
+                target = (target * 4).min(BAND_DOCS_MAX);
+            }
+            room = target.saturating_sub(docs);
+            bands.push((books, false));
         }
-        Ok(Some(self.book_groups(searcher, segment, scope, by.into_values().collect())?))
+        self.book_groups(searcher.segment_readers(), &maps, scope, bands)
     }
 
-    /// The base books, then every other book, as [`OrderGroups`] of the catalog-ordered
-    /// `segment` (no base book: one group, the request's scope).
-    pub(crate) fn base_groups(&self, searcher: &tantivy::Searcher, segment: &SegmentReader, scope: Option<&Arc<HitScope>>, base: &[u64]) -> Result<OrderGroups> {
+    /// Each segment's book map ([`Self::book_docs`]).
+    fn book_maps(&self, searcher: &tantivy::Searcher) -> Result<Vec<Arc<BookDocs>>> {
+        searcher.segment_readers().iter().map(|s| self.book_docs(searcher, s)).collect()
+    }
+
+    /// The base books, then every other book, as [`OrderGroups`] of `searcher` (no base book: one
+    /// group, the request's scope).
+    pub(crate) fn base_groups(&self, searcher: &tantivy::Searcher, scope: Option<&Arc<HitScope>>, base: &[u64]) -> Result<OrderGroups> {
         if base.is_empty() {
-            let ranges = match scope {
-                Some(s) => self.scope_doc_ranges(searcher, segment, s)?,
-                None => vec![(0, segment.max_doc().saturating_sub(1))],
-            };
-            return Ok(std::collections::VecDeque::from([(scope.cloned(), ranges)]));
+            return Ok(OrderGroups::from([self.scope_group(searcher, scope)?]));
         }
         let base: std::collections::HashSet<u64> = base.iter().copied().collect();
-        let (based, others) = self.book_docs(searcher, segment)?.keys().partition(|b| base.contains(b));
-        self.book_groups(searcher, segment, scope, vec![based, others])
+        let maps = self.book_maps(searcher)?;
+        let (based, others) = maps.iter().flat_map(|m| m.keys().copied()).partition(|b| base.contains(b));
+        self.book_groups(searcher.segment_readers(), &maps, scope, vec![(based, false), (others, false)])
     }
 
-    /// `groups` of books (in order; together every book of `segment`) as [`OrderGroups`]
-    /// within the request's `scope`. A group keeps a books filter of its own only when the
-    /// groups' doc ranges overlap (books interleaved in the catalog order): every book's docs
-    /// are inside its own range, so ranges that never overlap hold no other group's line.
+    /// `groups` of books (in order; together every book of the request's scope with a doc to
+    /// read) as [`OrderGroups`] within `scope`; `maps`: each segment's book map. The scan of a
+    /// group filters by its own books only when the groups' doc ranges overlap (books interleaved
+    /// in the catalog order): every book's docs are inside its own range, so ranges that never
+    /// overlap hold no other group's line.
     fn book_groups(
         &self,
-        searcher: &tantivy::Searcher,
-        segment: &SegmentReader,
+        segments: &[SegmentReader],
+        maps: &[Arc<BookDocs>],
         scope: Option<&Arc<HitScope>>,
-        groups: Vec<std::collections::HashSet<u64>>,
+        groups: Vec<(std::collections::HashSet<u64>, bool)>,
     ) -> Result<OrderGroups> {
         let mut out = OrderGroups::new();
-        for books in groups {
+        for (books, mixed) in groups {
             let books: std::collections::HashSet<u64> = match scope.and_then(|s| s.books.as_ref()) {
                 Some(allowed) => books.intersection(allowed).copied().collect(),
                 None => books,
@@ -1581,17 +1683,24 @@ impl LineIndex {
                 skip: scope.and_then(|s| s.skip.clone()),
                 ranges: scope.and_then(|s| s.ranges.clone()),
             };
-            let ranges = self.scope_doc_ranges(searcher, segment, &own)?;
-            if !ranges.is_empty() {
-                out.push_back((Some(Arc::new(own)), ranges));
+            let ranges = segments
+                .iter()
+                .zip(maps)
+                .map(|(segment, map)| self.scope_doc_ranges_in(segment, &own, Some(&**map)).map(Some))
+                .collect::<Result<SegmentRanges>>()?;
+            if ranges.iter().flatten().any(|r| !r.is_empty()) {
+                let own = Some(Arc::new(own));
+                out.push_back(OrderGroup { scan: own.clone(), books: own, ranges, mixed });
             }
         }
-        let mut all: Vec<(DocId, DocId, usize)> =
-            out.iter().enumerate().flat_map(|(g, (_, r))| r.iter().map(move |&(a, b)| (a, b, g))).collect();
-        all.sort_unstable();
-        if all.windows(2).all(|w| w[0].1 < w[1].0) {
+        let apart = (0..segments.len()).all(|ord| {
+            let mut all: Vec<(DocId, DocId)> = out.iter().flat_map(|g| g.ranges[ord].iter().flatten().copied()).collect();
+            all.sort_unstable();
+            all.windows(2).all(|w| w[0].1 < w[1].0)
+        });
+        if apart {
             for group in out.iter_mut() {
-                group.0 = scope.cloned();
+                group.scan = scope.cloned();
             }
         }
         Ok(out)
@@ -2326,11 +2435,11 @@ impl LineIndex {
     /// and the snippet session work on the hits taken in so far; the counts
     /// are exact once [`SearchResult::is_complete`]). Cancelling `cancel`
     /// stops the stream (the next pull returns [`Error::Cancelled`]). On an
-    /// index without positions a catalog-order search streams its candidates
-    /// the same way, as the scan reads them (the host checks each fetched
-    /// line's text, as FtsLib's FTS5 stream); with cross-line matching (no
-    /// positions), relevance or generation order the result is complete at
-    /// once, as from [`search`](Self::search).
+    /// index without positions a catalog or generation order streams its
+    /// candidates the same way, as the scan reads them (the host checks each
+    /// fetched line's text, as FtsLib's FTS5 stream); with cross-line matching
+    /// (no positions) or relevance order the result is complete at once, as
+    /// from [`search`](Self::search).
     pub fn search_streaming(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchResult> {
         let plan = self.plan(request)?;
         if let Some(lead) = &plan.lead {
@@ -3136,6 +3245,7 @@ impl LineIndex {
             // relevance scores the docs; positions locate the snippets from them
             keep_docs: relevance || bm25_scoring || self.options.positions,
             after: request.after_position,
+            read: self.hits_read.clone(),
         };
         // Totals only (`LineIndex::count`): when the query alone decides every
         // hit, its docs are counted per book as the scorer yields them.
@@ -3162,45 +3272,24 @@ impl LineIndex {
             }
         }
         // An index with positions decides every hit from its positions and
-        // streams them (issue #21, `crate::search::searcher::streamed_hits`); a catalog-order search
-        // of the position-sorted index streams straight from the scorer.
-        // Cross-line matching keeps the text path (its pairs need texts).
+        // streams them (issue #21, `crate::search::searcher::streamed_hits`); a catalog or
+        // generation order streams straight from the scorers.
         let paths = self.search_paths();
         let stream = self.options.positions && paths.decide_by_positions;
         let mut scan: Option<crate::search::searcher::streamed_hits::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
         // An index without positions streams the same way (FtsLib's FTS5 stream): the
-        // scan hands out the candidates in catalog order as they are read, with no
-        // decision step (the host checks each fetched line's text). Cross-line pairs
-        // without positions keep the collected path.
+        // scan hands out the candidates as they are read, with no decision step (the
+        // host checks each fetched line's text). Cross-line pairs without positions
+        // keep the collected path.
         let may_scan = (stream || !cross) && paths.stream;
-        // A generation order streams the same way, one scan per generation (its books' doc ranges).
-        let by_generation = request.order == ResultsOrder::Generation;
-        if may_scan && !relevance && !bm25_scoring && !(by_generation && cross) && self.catalog_ordered(&searcher) {
-            let segment = &searcher.segment_readers()[0];
-            let start = match request.after_position {
-                Some(after) => self.first_doc_after(segment, after)?,
-                None => 0,
-            };
-            let child = collector.for_segment(0, segment)?;
+        if may_scan && !relevance && !bm25_scoring {
             let t_scorer = std::time::Instant::now();
-            // on the search pool: a broad walk splits its dictionary walk there
-            let scorer = crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?;
+            scan = Some(self.order_scan(&weight, &searcher, &collector, request, cancel.as_ref())?);
             if timing {
                 // the walks run here (dictionary walk, caps) and open their
                 // postings, before the scan starts
-                eprintln!("  [timing] scorer (postings read): {:.1} ms", t_scorer.elapsed().as_secs_f64() * 1000.0);
-            }
-            // a scoped scan jumps between the scope's doc ranges instead of
-            // checking every candidate of the whole library
-            let ranges = match books.as_deref() {
-                Some(scope) => Some(self.scope_doc_ranges(&searcher, segment, scope)?),
-                None => None,
-            };
-            if !by_generation {
-                scan = Some(crate::search::searcher::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
-            } else if let Some(groups) = self.generation_groups(&searcher, segment, books.as_ref(), &request.book_generations)? {
-                scan = Some(crate::search::searcher::streamed_hits::Source::groups(weight.clone(), segment, &collector, groups, scorer, start, None));
+                eprintln!("  [timing] scorers (postings read): {:.1} ms", t_scorer.elapsed().as_secs_f64() * 1000.0);
             }
         }
         // A relevance order on the catalog-ordered index: its hits are collected only when its
@@ -3471,7 +3560,7 @@ impl LineIndex {
         } else {
             CrossRule::Text { ordered: request.require_ordered }
         };
-        if let (true, Some(crate::search::searcher::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
+        if let (true, Some(crate::search::searcher::streamed_hits::Source::Groups { cross: slot, .. })) = (cross, scan.as_mut()) {
             // streamed: the cross-line pass runs per chunk of the scan, on
             // the chunk's lines (issue #21)
             let mut ways = Vec::new();
@@ -3493,12 +3582,14 @@ impl LineIndex {
                 ix,
                 searcher: searcher.clone(),
                 ways,
-                books: books.clone(),
+                books: None,
+                ranges: Vec::new(),
                 negative: cross_negative.take(),
                 drop_sections: drop_sections.clone(),
                 marked: if request.vocalized { Some(self.marked_field()?) } else { None },
                 inline_exact: !session.count_needs_text,
-                lo: request.after_position.map_or(0, |a| a + 1),
+                from: request.after_position.map_or(0, |a| a + 1),
+                lo: 0,
             });
         } else if cross {
             let t = std::time::Instant::now();
@@ -3538,11 +3629,12 @@ impl LineIndex {
                     },
                     cancel: cancel.as_ref(),
                     range: None,
+                    docs: None,
                 },
                 None,
             )?;
             for h in &mut hits {
-                if let Some(&next) = out.inline_next.get(&h.position) {
+                if let Some(&next) = out.inline_next.get(&(h.position, h.line_id)) {
                     h.next_line_id = Some(next);
                 }
             }
@@ -3681,7 +3773,7 @@ impl LineIndex {
         }
         // Relevance keeps the collection order (aligned with `keys`) until
         // the hits are scored, below.
-        if !relevance {
+        if !relevance && scan.is_none() {
             // (relevance turned off for want of positions sorts by catalog order)
             let order = if request.order == ResultsOrder::Relevance { ResultsOrder::Catalog } else { request.order };
             // A catalog-ordered index (sorted by position, one segment) yields
@@ -3694,20 +3786,6 @@ impl LineIndex {
                 if self.options.positions && keys.len() == hits.len() {
                     session.set_hit_docs(&hits, std::mem::take(&mut keys));
                 }
-            } else if stream && order == ResultsOrder::Generation && scan.is_none() && keys.len() + cross_keys.len() == hits.len() {
-                // streamed: the first places sorted now, the rest when read (no full sort
-                // before the first page)
-                let t = std::time::Instant::now();
-                let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
-                let lazy = order::LazyOrder::new(
-                    order::generation_keys(&hits, |h| h, &request.book_generations),
-                    crate::search::searcher::streamed_hits::FIRST_CHUNK,
-                );
-                if timing {
-                    eprintln!("  [timing] generation order, first places of {}: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
-                }
-                let source = crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: None, at: 0, order: Some(lazy) };
-                return Ok(self.stream_result(session, source, false)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
             } else if self.options.positions && keys.len() + cross_keys.len() == hits.len() {
                 // the hits' docs follow them (positioned snippet location)
                 let mut pairs: Vec<(PlacedHit, (u32, DocId))> =
@@ -3759,14 +3837,21 @@ impl LineIndex {
                     Some(after) => self.first_doc_after(&segment, after)?,
                     None => 0,
                 };
-                let groups = self.base_groups(&searcher, &segment, books.as_ref(), base_books)?;
+                let groups = self.base_groups(&searcher, books.as_ref(), base_books)?;
                 if let Some(score) = order::uniform_score(&plan) {
                     // the base books' hits, then the others', each group in catalog order,
                     // streamed as the scan reads them: no collect, no sort
                     if timing {
                         eprintln!("  [timing] relevance by groups, every hit {score}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                     }
-                    let source = streamed_hits::Source::groups(weight.clone(), &segment, &collector, groups, first_scorer, start, Some(score));
+                    let scan = streamed_hits::Scan {
+                        weight: weight.clone(),
+                        segments: vec![segment],
+                        collector: collector.clone(),
+                        starts: vec![start],
+                        first: vec![Some(first_scorer)],
+                    };
+                    let source = streamed_hits::Source::groups(scan, groups, Vec::new(), Some(score));
                     return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
                 }
                 let mut first_scorer = Some(first_scorer);
@@ -3782,13 +3867,13 @@ impl LineIndex {
                         &plan,
                         &main,
                         |budget| {
-                            let Some((scope, ranges)) = next_group.next() else { return Ok(None) };
-                            let child = PlacedCollector { scope: scope.clone(), ..collector.clone() }.for_segment(0, &segment)?;
+                            let Some(group) = next_group.next() else { return Ok(None) };
+                            let child = PlacedCollector { scope: group.scan.clone(), ..collector.clone() }.for_segment(0, &segment)?;
                             let scorer = match first_scorer.take() {
                                 Some(s) => s,
                                 None => crate::search::searcher::pool::search_pool().install(|| weight.scorer(&segment, 1.0))?,
                             };
-                            let mut source = streamed_hits::Source::scan(child, scorer, &segment, start, Some(ranges.clone()));
+                            let mut source = streamed_hits::Source::scan(child, scorer, &segment, 0, start, group.ranges[0].clone());
                             let (batch, whole) = source.next(budget, cancel.as_ref())?;
                             let keys = batch.docs.iter().map(|&(_, s, d)| (s, d)).collect();
                             scanned.push((batch.hits, batch.docs));
@@ -4125,10 +4210,10 @@ pub(crate) mod streamed_hits {
 //! the same rule on the displayed rows' texts, so they find the same window.
 //!
 //! The work runs on a producer thread that sends the hits in batches as they
-//! are decided (the first one small, for a fast first page): a catalog-order
-//! scan of the position-sorted index streams straight from the query's
-//! scorer; any other order (relevance, generation, an index of several
-//! segments) collects and sorts first, then streams the decision. The
+//! are decided (the first one small, for a fast first page): a catalog or
+//! generation order streams straight from the query's scorers, one per
+//! segment, merged by position ([`Source::Groups`]); a relevance order that
+//! must score every hit collects first, then streams the decision. The
 //! search's cancel token stops the producer at its next chunk.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -4239,7 +4324,7 @@ use std::sync::Arc;
 
 use crate::search::_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::search::snippets::from_positions::{DocKey, PositionSource};
-use crate::search::searcher::{CancelToken, PlacedHit, PlacedSegmentCollector};
+use crate::search::searcher::{CancelToken, OrderGroup, PlacedHit, PlacedSegmentCollector};
 use crate::search::snippets::session::{decide_tokenized, Matcher, NegativeFilter, TermMaps, WordWindow};
 use crate::{Error, Result};
 
@@ -4302,20 +4387,19 @@ impl Batch {
 
 /// Where the producer takes its candidate hits from.
 pub(crate) enum Source {
-    /// A catalog-order scan of the one position-sorted segment: the query's
-    /// scorer (its walks already done), and the collector's filters (books,
-    /// sections, resume bound).
+    /// A catalog-order scan of one segment (`ord`, its place in the
+    /// searcher; its docs are sorted by position): the query's scorer, and the
+    /// collector's filters (books, sections, resume bound).
     Scorer {
         child: PlacedSegmentCollector,
         scorer: Box<dyn Scorer>,
         alive: Option<AliveBitSet>,
         max_doc: DocId,
-        /// Cross-line matching: each chunk's cross-line pairs, decided with it.
-        cross: Option<CrossRun>,
+        ord: u32,
     },
-    /// Several position-sorted scans (one per segment, `ord` its segment's
-    /// place in the searcher) merged into catalog order (by position), each
-    /// read a chunk at a time: nothing is collected ahead.
+    /// Several segments' scans merged into catalog order (by position; two
+    /// lines on one position in the segments' order), each read a chunk at a
+    /// time: nothing is collected ahead.
     Merge { parts: Vec<MergePart> },
     /// Hits already collected, in the requested order, or in any order with
     /// that order as a permutation sorted as far as it is read
@@ -4327,20 +4411,22 @@ pub(crate) enum Source {
         at: usize,
         order: Option<crate::search::order::LazyOrder>,
     },
-    /// An order made of whole groups of books, each group in catalog order (a generation
-    /// order: one generation's books; a relevance order whose hits all score `score`: the base
-    /// books, then the others): each group one scan of its doc ranges in the one
-    /// position-sorted segment, the next group's scan built when the last one is spent.
+    /// An order made of whole groups of books, each group in catalog order (a catalog order: one
+    /// group; a generation order: one generation's books, or a `mixed` band of small ones; a
+    /// relevance order whose hits all score `score`: the base books, then the others): each group
+    /// one scan of its doc ranges in every segment, the next group's scan built when the last one
+    /// is spent.
     Groups {
-        weight: Arc<dyn tantivy::query::Weight>,
-        segment: SegmentReader,
-        collector: crate::search::searcher::PlacedCollector,
+        scan: Scan,
         groups: crate::search::searcher::OrderGroups,
-        /// The scorer the walks ran in, for the first group.
-        first: Option<Box<dyn Scorer>>,
+        /// The generation order's ranks (`SearchRequest::book_generations`), sorting a mixed band.
+        generations: Vec<(u64, u32)>,
         current: Option<Box<Source>>,
-        start: DocId,
+        /// `current` is a mixed band's sorted hits, its cross-line pairs among them.
+        sorted: bool,
         score: Option<Score>,
+        /// Cross-line matching: each chunk's cross-line pairs, decided with it.
+        cross: Option<CrossRun>,
     },
     /// A first batch found ahead (a relevance order's first places, by a bounded scan), then
     /// the rest from a source built (`rest`) the first time a reader goes past it; that
@@ -4427,15 +4513,62 @@ impl Scorer for Ranged {
 /// One segment's scan in a [`Source::Merge`].
 pub(crate) struct MergePart {
     source: Source,
-    ord: u32,
     buffered: std::collections::VecDeque<(PlacedHit, (u64, u32, DocId))>,
     spent: bool,
 }
 
-impl MergePart {
-    pub(crate) fn new(source: Source, ord: u32) -> MergePart {
-        MergePart { source, ord, buffered: Default::default(), spent: false }
+/// What the scans of a [`Source::Groups`] share, per segment of the search.
+pub(crate) struct Scan {
+    pub weight: Arc<dyn tantivy::query::Weight>,
+    pub segments: Vec<SegmentReader>,
+    pub collector: crate::search::searcher::PlacedCollector,
+    /// The first doc read of each segment (a resumed search).
+    pub starts: Vec<DocId>,
+    /// The scorer the walks ran in, for the first group that reads the segment.
+    pub first: Vec<Option<Box<dyn Scorer>>>,
+}
+
+impl Scan {
+    /// The group's scan, in catalog order; a segment it has no doc in is not opened.
+    fn group(&mut self, group: &OrderGroup) -> Result<Source> {
+        let collector = crate::search::searcher::PlacedCollector { scope: group.scan.clone(), ..self.collector.clone() };
+        let mut parts = Vec::new();
+        for (ord, segment) in self.segments.iter().enumerate() {
+            let ranges = group.ranges[ord].clone();
+            if ranges.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
+            let scorer = match self.first[ord].take() {
+                Some(scorer) => scorer,
+                None => crate::search::searcher::pool::search_pool().install(|| self.weight.scorer(segment, 1.0))?,
+            };
+            parts.push(Source::scan(child, scorer, segment, ord as u32, self.starts[ord], ranges));
+        }
+        if parts.len() == 1 {
+            return Ok(parts.swap_remove(0));
+        }
+        let parts = parts.into_iter().map(|source| MergePart { source, buffered: Default::default(), spent: false }).collect();
+        Ok(Source::Merge { parts })
     }
+}
+
+/// A mixed band read whole (`source`, its scan) and sorted by generation, then position.
+fn sorted_band(mut source: Source, mut cross: Option<&mut CrossRun>, generations: &[(u64, u32)], cancel: Option<&CancelToken>) -> Result<Source> {
+    let mut all: Vec<(PlacedHit, (u64, u32, DocId))> = Vec::new();
+    loop {
+        let (mut batch, spent) = source.next(LAST_CHUNK, cancel)?;
+        if let Some(run) = cross.as_deref_mut() {
+            batch = run.chunk(batch, spent, cancel)?;
+        }
+        all.extend(batch.hits.into_iter().zip(batch.docs));
+        if spent {
+            break;
+        }
+    }
+    crate::search::order::sort_hits(&mut all, |h| &h.0, crate::ResultsOrder::Generation, generations);
+    let (hits, docs) = all.into_iter().unzip();
+    Ok(Source::Hits { hits, docs, scores: None, at: 0, order: None })
 }
 
 impl Source {
@@ -4443,6 +4576,7 @@ impl Source {
         child: PlacedSegmentCollector,
         mut scorer: Box<dyn Scorer>,
         segment: &SegmentReader,
+        ord: u32,
         start: DocId,
         ranges: Option<Vec<(DocId, DocId)>>,
     ) -> Source {
@@ -4454,44 +4588,21 @@ impl Source {
             scorer = Box::new(Ranged::new(scorer, ranges));
         }
         let alive = segment.alive_bitset().cloned();
-        Source::Scorer {
-            child,
-            scorer,
-            alive,
-            max_doc: if start >= max_doc && start > 0 { 0 } else { max_doc },
-            cross: None,
-        }
+        Source::Scorer { child, scorer, alive, max_doc: if start >= max_doc && start > 0 { 0 } else { max_doc }, ord }
     }
 
-    /// A [`Source::Groups`] over `groups`, read from doc `start` on, every hit scoring `score`
-    /// when given; `first` (the scorer the walks ran in) scans the first group.
-    pub(crate) fn groups(
-        weight: Arc<dyn tantivy::query::Weight>,
-        segment: &SegmentReader,
-        collector: &crate::search::searcher::PlacedCollector,
-        groups: crate::search::searcher::OrderGroups,
-        first: Box<dyn Scorer>,
-        start: DocId,
-        score: Option<Score>,
-    ) -> Source {
-        Source::Groups {
-            weight,
-            segment: segment.clone(),
-            collector: collector.clone(),
-            groups,
-            first: Some(first),
-            current: None,
-            start,
-            score,
-        }
+    /// A [`Source::Groups`] over `groups`; `generations` ranks the books of the mixed ones, every
+    /// hit scores `score` when given.
+    pub(crate) fn groups(scan: Scan, groups: crate::search::searcher::OrderGroups, generations: Vec<(u64, u32)>, score: Option<Score>) -> Source {
+        Source::Groups { scan, groups, generations, current: None, sorted: false, score, cross: None }
     }
 
     /// Whether the first chunk is worth reading in parts ([`FIRST_PART`]): a scan (a list
     /// already collected has nothing left to read) with no costly pass over each chunk.
     fn reads_in_parts(&self) -> bool {
         match self {
-            Source::Scorer { cross, .. } => cross.as_ref().is_none_or(CrossRun::reads_in_parts),
-            Source::Merge { .. } | Source::Groups { .. } => true,
+            Source::Groups { cross, .. } => cross.as_ref().is_none_or(CrossRun::reads_in_parts),
+            Source::Scorer { .. } | Source::Merge { .. } => true,
             Source::Hits { .. } | Source::Deferred { .. } => false,
         }
     }
@@ -4499,21 +4610,27 @@ impl Source {
     /// Up to `chunk` candidates (whole), and whether the source is spent.
     pub(crate) fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
         match self {
-            Source::Groups { weight, segment, collector, groups, first, current, start, score } => loop {
+            Source::Groups { scan, groups, generations, current, sorted, score, cross } => loop {
                 if current.is_none() {
-                    let Some((scope, ranges)) = groups.pop_front() else {
+                    let Some(group) = groups.pop_front() else {
                         let scores = score.map(|_| Vec::new());
                         return Ok((Batch { hits: Vec::new(), docs: Vec::new(), scores, windows: None }, true));
                     };
-                    let child = crate::search::searcher::PlacedCollector { scope, ..collector.clone() };
-                    let child = tantivy::collector::Collector::for_segment(&child, 0, segment)?;
-                    let scorer = match first.take() {
-                        Some(scorer) => scorer,
-                        None => crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?,
-                    };
-                    *current = Some(Box::new(Source::scan(child, scorer, segment, *start, Some(ranges))));
+                    let mut source = scan.group(&group)?;
+                    if let Some(run) = cross.as_mut() {
+                        run.enter(&group);
+                    }
+                    if group.mixed {
+                        source = sorted_band(source, cross.as_mut(), generations, cancel)?;
+                    }
+                    *sorted = group.mixed;
+                    *current = Some(Box::new(source));
                 }
-                let (mut batch, spent) = current.as_mut().map_or(Ok((Batch { hits: Vec::new(), docs: Vec::new(), scores: None, windows: None }, true)), |c| c.next(chunk, cancel))?;
+                let Some(source) = current.as_mut() else { continue };
+                let (mut batch, spent) = source.next(chunk, cancel)?;
+                if let Some(run) = cross.as_mut().filter(|_| !*sorted) {
+                    batch = run.chunk(batch, spent, cancel)?;
+                }
                 if spent {
                     *current = None;
                 }
@@ -4540,12 +4657,12 @@ impl Source {
                     None => Ok((Batch { hits: Vec::new(), docs: Vec::new(), scores: Some(Vec::new()), windows: None }, true)),
                 }
             }
-            Source::Scorer { child, scorer, alive, max_doc, cross } => {
+            Source::Scorer { child, scorer, alive, max_doc, ord } => {
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
                     crate::search::searcher::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
-                        if child.collected() >= chunk {
+                        if child.full(chunk, doc) {
                             return std::ops::ControlFlow::Break(());
                         }
                         if alive {
@@ -4558,48 +4675,45 @@ impl Source {
                     *max_doc = 0;
                 }
                 let (hits, docs) = child.drain();
-                // segment 0: a scan runs only on the one position-sorted
-                // segment (`LineIndex::catalog_ordered`)
-                let docs: Vec<(u64, u32, DocId)> = hits.iter().zip(docs).map(|(h, d)| (h.line_id, 0, d)).collect();
-                let done = doc == TERMINATED;
-                let batch = Batch { hits, docs, scores: None, windows: None };
-                match cross {
-                    Some(run) => Ok((run.chunk(batch, done, cancel)?, done)),
-                    None => Ok((batch, done)),
-                }
+                // docs are kept only when asked (positions, scores): none otherwise
+                let docs: Vec<(u64, u32, DocId)> = if docs.len() == hits.len() {
+                    hits.iter().zip(docs).map(|(h, d)| (h.line_id, *ord, d)).collect()
+                } else {
+                    hits.iter().map(|h| (h.line_id, *ord, 0)).collect()
+                };
+                Ok((Batch { hits, docs, scores: None, windows: None }, doc == TERMINATED))
             }
             Source::Merge { parts } => {
-                let mut hits = Vec::new();
+                let mut hits: Vec<PlacedHit> = Vec::new();
                 let mut docs = Vec::new();
                 loop {
                     // every part not spent has a hit at hand: the smallest
                     // position goes next
                     for part in parts.iter_mut() {
                         while part.buffered.is_empty() && !part.spent {
-                            let (batch, done) = part.source.next(chunk.max(256), cancel)?;
+                            let (batch, done) = part.source.next(chunk, cancel)?;
                             part.spent = done;
-                            let ord = part.ord;
-                            // docs are kept only when asked (else none): (line, segment, 0)
-                            let docs: Vec<(u64, u32, DocId)> = if batch.docs.len() == batch.hits.len() {
-                                batch.docs.into_iter().map(|(id, _, d)| (id, ord, d)).collect()
-                            } else {
-                                batch.hits.iter().map(|h| (h.line_id, ord, 0)).collect()
-                            };
-                            part.buffered.extend(batch.hits.into_iter().zip(docs));
+                            part.buffered.extend(batch.hits.into_iter().zip(batch.docs));
                         }
                     }
-                    if hits.len() >= chunk {
+                    let head = |(i, p): (usize, &MergePart)| p.buffered.front().map(|(h, _)| (h.position, i));
+                    let Some((_, i)) = parts.iter().enumerate().filter_map(head).min() else { break };
+                    // its hits up to the next part's go together
+                    let bound = parts.iter().enumerate().filter(|&(j, _)| j != i).filter_map(head).min();
+                    let part = &mut parts[i];
+                    // (lines on one position stay in one chunk: the cross-line pass
+                    // decides a chunk's positions together)
+                    let full = |hits: &[PlacedHit], next: &PlacedHit| {
+                        hits.len() >= chunk && hits.last().is_some_and(|h| h.position != next.position)
+                    };
+                    if part.buffered.front().is_some_and(|(h, _)| full(&hits, h)) {
                         break;
                     }
-                    let next = parts
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, p)| p.buffered.front().map(|(h, _)| (h.position, i)))
-                        .min();
-                    let Some((_, i)) = next else { break };
-                    let (hit, doc) = parts[i].buffered.pop_front().expect("a buffered hit");
-                    hits.push(hit);
-                    docs.push(doc);
+                    while part.buffered.front().is_some_and(|(h, _)| bound.is_none_or(|b| (h.position, i) < b) && !full(&hits, h)) {
+                        let Some((hit, doc)) = part.buffered.pop_front() else { break };
+                        hits.push(hit);
+                        docs.push(doc);
+                    }
                 }
                 let done = parts.iter().all(|p| p.spent && p.buffered.is_empty());
                 Ok((Batch { hits, docs, scores: None, windows: None }, done))
@@ -4662,17 +4776,30 @@ pub(crate) struct CrossRun {
     pub searcher: tantivy::Searcher,
     /// Each way of matching: its slots' terms, its matcher, its rule.
     pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
+    /// The books (within the request's scope) and doc ranges of the group read now
+    /// ([`CrossRun::enter`]).
     pub books: Option<Arc<crate::search::searcher::HitScope>>,
+    pub ranges: crate::search::searcher::SegmentRanges,
     pub negative: Option<Box<dyn tantivy::query::Weight>>,
     pub drop_sections: Option<Arc<crate::search::_same_section::SectionSet>>,
     pub marked: Option<tantivy::schema::Field>,
     pub inline_exact: bool,
     pub columns: crate::search::_cross_line::CrossColumns,
-    /// The first line `L` not decided yet.
+    /// The first line `L` of the search (after the resume position).
+    pub from: u64,
+    /// The first line `L` of the group not decided yet.
     pub lo: u64,
 }
 
 impl CrossRun {
+    /// Starts a group of the search's order: its lines from the first on.
+    fn enter(&mut self, group: &OrderGroup) {
+        self.lo = self.from;
+        self.books = group.books.clone();
+        self.ranges = group.ranges.clone();
+        self.columns.restart();
+    }
+
     /// Whether the pass opens few postings per chunk ([`PARTS_MAX_TERMS`]; a negative
     /// query's scorer, built again for every chunk, may open any number).
     fn reads_in_parts(&self) -> bool {
@@ -4710,6 +4837,7 @@ impl CrossRun {
                 marked: self.marked,
                 cancel,
                 range: Some((self.lo, hi)),
+                docs: Some(&self.ranges),
             },
             Some(&mut self.columns),
         )?;
@@ -4727,7 +4855,7 @@ impl CrossRun {
         // there, none is left for the texts
         debug_assert!(!out.needs_text);
         for h in &mut batch.hits {
-            if let Some(&next) = out.inline_next.get(&h.position) {
+            if let Some(&next) = out.inline_next.get(&(h.position, h.line_id)) {
                 h.next_line_id = Some(next);
             }
         }

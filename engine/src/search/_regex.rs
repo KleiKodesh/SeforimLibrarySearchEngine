@@ -1537,7 +1537,6 @@ use super::{clause_caps, Fragment, LinePlan};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::{LineIndex, LINE_FLAG_LONG_WORD};
 use crate::search::_same_section::DocSetQuery;
-use crate::search::searcher::streamed_hits::{MergePart, Source};
 use crate::search::searcher::{CancelToken, HitScope, PlacedCollector, SearchResult};
 use crate::search::snippets::session::{LineSearch, SnippetSession};
 use crate::{Error, Result, ResultsOrder, SearchRequest};
@@ -1558,7 +1557,7 @@ impl LineIndex {
     /// pattern matches meets that condition, so the candidates are a superset
     /// of the matches that the index narrows as far as it can (no selective
     /// word: every line in scope); the host's text check only CONFIRMS them.
-    /// The hits stream in catalog order as CANDIDATES that the host's
+    /// The hits stream in catalog or generation order as CANDIDATES that the host's
     /// texts decide, as an index without positions streams its hits
     /// (`count_needs_text`): the session's locate gives the line's matches or
     /// None, `count_batch` counts the matching lines exactly. Book filters,
@@ -1594,13 +1593,13 @@ impl LineIndex {
         }
         CancelToken::check(cancel.as_ref())?;
         let query: Box<dyn Query> = candidates.unwrap_or_else(|| Box::new(AllQuery));
-        let books = HitScope::of(request);
         let collector = PlacedCollector {
             fields: self.fields,
-            scope: books.clone(),
+            scope: HitScope::of(request),
             drop_sections: None,
             keep_docs: false,
             after: request.after_position,
+            read: self.hits_read.clone(),
         };
         let mut session = SnippetSession::for_line_regex(
             LineSearch { plan, term: pattern.trim().to_string(), parts: self.fields.text_parts },
@@ -1610,73 +1609,9 @@ impl LineIndex {
         );
         session.count_needs_text = true;
         let weight: Arc<dyn tantivy::query::Weight> = Arc::from(query.weight(EnableScoring::disabled_from_searcher(&searcher))?);
-        // catalog order (Otzaria sorts its line hits by catalogue): on an
-        // index sorted by position each segment's scorer streams in catalog
-        // order and several are merged by position, nothing collected ahead;
-        // generation order, or an older index with no sort setting, collects
-        // and sorts first (as every search in that order / on that index)
-        let scan = |ord: usize, segment: &tantivy::SegmentReader| -> Result<Source> {
-            let start = match request.after_position {
-                Some(after) => self.first_doc_after(segment, after)?,
-                None => 0,
-            };
-            let child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
-            let ranges = match books.as_deref() {
-                Some(scope) => Some(self.scope_doc_ranges(&searcher, segment, scope)?),
-                None => None,
-            };
-            Ok(Source::scan(child, weight.scorer(segment, 1.0)?, segment, start, ranges))
-        };
-        let sorted = self.position_sorted();
-        let segments = searcher.segment_readers();
-        // generation order on the one catalog-ordered segment: streamed, one
-        // scan per generation (its books' doc ranges), as a word search in
-        // that order (issue #55 item 61)
-        let groups = match segments {
-            [one] if request.order == ResultsOrder::Generation && sorted && peers.is_empty() => {
-                self.generation_groups(&searcher, one, books.as_ref(), &request.book_generations)?
-            }
-            _ => None,
-        };
-        let source = if let Some(groups) = groups {
-            let segment = &segments[0];
-            let start = match request.after_position {
-                Some(after) => self.first_doc_after(segment, after)?,
-                None => 0,
-            };
-            let first = crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?;
-            Source::groups(weight.clone(), segment, &collector, groups, first, start, None)
-        } else if request.order != ResultsOrder::Generation && sorted && peers.iter().all(|p| p.position_sorted()) {
-            if let [one] = segments {
-                scan(0, one)?
-            } else {
-                let mut parts = Vec::with_capacity(segments.len());
-                for (ord, segment) in segments.iter().enumerate() {
-                    parts.push(MergePart::new(scan(ord, segment)?, ord as u32));
-                }
-                Source::Merge { parts }
-            }
-        } else {
-            let mut hits = Vec::new();
-            for (ord, segment) in segments.iter().enumerate() {
-                CancelToken::check(cancel.as_ref())?;
-                let mut child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
-                let alive = segment.alive_bitset();
-                let mut scorer = weight.scorer(segment, 1.0)?;
-                crate::search::searcher::drain_alive(scorer.as_mut(), alive, cancel.as_ref(), |doc, live| {
-                    if live {
-                        child.collect_doc(doc);
-                    }
-                    std::ops::ControlFlow::Continue(())
-                })?;
-                hits.extend(tantivy::collector::SegmentCollector::harvest(child));
-            }
-            let order = if request.order == ResultsOrder::Generation { ResultsOrder::Generation } else { ResultsOrder::Catalog };
-            crate::search::order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
-            // docs are read only with positions, which a line search never uses
-            let docs = hits.iter().map(|h| (h.line_id, 0, 0)).collect();
-            Source::Hits { hits, docs, scores: None, at: 0, order: None }
-        };
+        // catalog order (Otzaria sorts its line hits by catalogue) or generation
+        // order, streamed as a word search's
+        let source = self.order_scan(&weight, &searcher, &collector, request, cancel.as_ref())?;
         let notices = if request.order == ResultsOrder::Relevance {
             vec![NOTICE_LINE_REGEX_CATALOG.to_string()]
         } else {

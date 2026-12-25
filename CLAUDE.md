@@ -387,8 +387,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   separate terms and broke parity everywhere. Only quotes BETWEEN letters stay.
 - Doc order = catalog order: the index is created with tantivy's `sort_by_field` on
   `position`, so the merged segment needs no hit sort (`LineIndex::catalog_ordered`:
-  sorted setting AND one segment). Never skip the sort on several segments (an update's
-  extra segment) or with cross-line hits appended. Costs ~50 % more indexing time.
+  sorted setting AND one segment). Several segments (an update's extra segment, a peer) are
+  each sorted but not one after the other: a streamed order merges them (`order_scan`), a
+  collected list needs its sort, as it does with cross-line hits appended. Costs ~50 % more indexing time.
 - C# corpus pool: `SeforimDbFtsCorpus` is a LEASE on a pooled `SeforimDbCorpusConnection`
   (idempotent Dispose; lazy sequences counted, an abandoned one closes the connection).
   Run `SeforimSearch.Demo selftest` (both TFMs) after touching it.
@@ -514,8 +515,8 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   116 searches identical, then KHS deleted its SQLite FTS5 code (last FTS5 commit: before KHS ba5b6f7).
   Traps: expansion terms go to FtsLib's locator quote-free; a quoted phrase goes as FtsLib parsed it;
   scope keys are stored at build (`block_keys.txt`).
-- **An index without positions streams too** (catalog order only; cross-line, relevance and
-  generation order complete at once): the host checks each candidate's text, as FtsLib's FTS5 stream.
+- **An index without positions streams too** (catalog and generation order; cross-line and
+  relevance order complete at once): the host checks each candidate's text, as FtsLib's FTS5 stream.
 - **At an expansion cap's cut a slot of several forms counts each doc once** (tantivy
   `union_doc_freq`, FM `slot_doc_freq`), as FtsLib's quote-free dictionary does.
 - **The real seforim.db for sessions:** KHS prerelease `seforim-db-mirror` (workflow

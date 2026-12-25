@@ -116,10 +116,13 @@ pub(crate) struct CrossInput<'a> {
     /// A vocalized search: only lines carrying the `marked` flag take part.
     pub marked: Option<tantivy::schema::Field>,
     pub cancel: Option<&'a CancelToken>,
-    /// Only the lines `L` in `[lo, hi)` (a streamed search's chunk, on the
-    /// one position-sorted segment: its doc order is the position order);
-    /// None: every line.
+    /// Only the lines `L` in `[lo, hi)` (a streamed search's chunk: every
+    /// segment's doc order is the position order); None: every line.
     pub range: Option<(u64, u64)>,
+    /// Per segment the doc ranges holding every line `L` that `books` admits
+    /// (sorted, disjoint): the candidates outside them are jumped over. None:
+    /// not known, every line is checked.
+    pub docs: Option<&'a crate::search::searcher::SegmentRanges>,
 }
 
 /// What the cross-line pass needs from the index (owned, so a streaming
@@ -175,8 +178,8 @@ pub(crate) struct CrossOutput {
     /// and its (segment ordinal, doc).
     pub hits: Vec<(PlacedHit, (u32, DocId))>,
     /// In-line hits still to be checked on the text that may also continue
-    /// onto the next line: position -> next line id.
-    pub inline_next: HashMap<u64, u64>,
+    /// onto the next line: (position, line id) -> next line id.
+    pub inline_next: HashMap<(u64, u64), u64>,
     /// Some cross-line hits are candidates the texts must confirm.
     pub needs_text: bool,
 }
@@ -244,6 +247,14 @@ impl CrossColumns {
     pub(crate) fn max_position(&self) -> u64 {
         self.max_position
     }
+
+    /// The next pass may go back to an earlier line: the docsets, which only
+    /// move forward, are opened again (the position readers are kept).
+    pub(crate) fn restart(&mut self) {
+        for way in self.ways.iter_mut().flatten() {
+            way.end = u64::MAX;
+        }
+    }
 }
 
 /// The cross-line pass (see the module docs). `opened`: the columns
@@ -269,30 +280,34 @@ pub(crate) fn find(
         Some((lo, hi)) => (lo, hi),
         None => (0, max_position + 1),
     };
-    let inline: HashSet<u64> = input.inline.iter().map(|h| h.position).collect();
+    // (two books' lines may share a position until a repack: the id tells them apart)
+    let inline: HashSet<(u64, u64)> = input.inline.iter().map(|h| (h.position, h.line_id)).collect();
     let pass = Pass { ix, searcher, columns, base, end, inline: &inline, input };
     let found = slots_found(&pass, ways, boundary)?;
 
     let mut out = CrossOutput::default();
-    for (position, (exact, pair)) in found {
+    for (exact, pair) in found.into_values() {
+        let position = pair.position;
         let left = &columns[pair.left.0 as usize];
+        let line_id = left.line_id.first(pair.left.1).unwrap_or(0);
         let next_line = columns[pair.right.0 as usize].line_id.first(pair.right.1).unwrap_or(0);
-        if inline.contains(&position) {
+        if inline.contains(&(position, line_id)) {
             // the text check tries the line alone first (in-line wins)
-            out.inline_next.insert(position, next_line);
+            out.inline_next.insert((position, line_id), next_line);
             continue;
         }
         out.needs_text |= !exact;
         out.hits.push((
             PlacedHit {
                 position,
-                line_id: left.line_id.first(pair.left.1).unwrap_or(0),
+                line_id,
                 book_id: left.book_id.first(pair.left.1).unwrap_or(0),
                 next_line_id: Some(next_line),
             },
             pair.left,
         ));
     }
+    out.hits.sort_unstable_by_key(|(hit, key)| (hit.position, *key));
     Ok(out)
 }
 
@@ -304,12 +319,13 @@ struct Pass<'a, 'b> {
     /// The positions `base..=end` (the lines L and L + 1 in range).
     base: u64,
     end: u64,
-    inline: &'a HashSet<u64>,
+    /// The in-line hits: (position, line id).
+    inline: &'a HashSet<(u64, u64)>,
     input: &'a CrossInput<'b>,
 }
 
-/// Per line L: (exact, the pair), over every way of matching.
-type Found = HashMap<u64, (bool, Pair)>;
+/// Per line L (its segment, doc): (exact, the pair), over every way of matching.
+type Found = HashMap<(u32, DocId), (bool, Pair)>;
 
 /// Applies a way of matching's rule to its candidate pairs:
 /// `verify` decides pairs on their joined positions.
@@ -376,7 +392,8 @@ fn slots_found(pass: &Pass<'_, '_>, ways: &mut Vec<Option<Way>>, boundary: &mut 
         // (its docsets only move forward)
         let goes_on = input.range.is_some() && ways[i].as_ref().is_some_and(|w| w.end == pass.base);
         if !goes_on {
-            ways[i] = Some(Way::open(pass, m.terms, shape)?);
+            let source = ways[i].take().and_then(|w| w.source);
+            ways[i] = Some(Way { source, ..Way::open(pass, m.terms, shape)? });
         }
         let Some(way) = ways[i].as_mut() else { continue };
         let mut pairs = way.pairs(pass)?;
@@ -450,9 +467,9 @@ fn check(cancel: Option<&CancelToken>) -> Result<()> {
 }
 
 /// Records pairs; a line passed exactly by one way stays exact.
-fn mark(found: &mut HashMap<u64, (bool, Pair)>, pairs: impl Iterator<Item = (Pair, bool)>) {
+fn mark(found: &mut Found, pairs: impl Iterator<Item = (Pair, bool)>) {
     for (pair, exact) in pairs {
-        let e = found.entry(pair.position).or_insert((exact, pair));
+        let e = found.entry(pair.left).or_insert((exact, pair));
         e.0 |= exact;
     }
 }
@@ -665,13 +682,14 @@ struct WaySegment {
     candidates: Option<Box<dyn tantivy::query::Scorer>>,
     /// A vocalized search's marked lines (asked in ascending order).
     marked: Option<tantivy::postings::SegmentPostings>,
-    /// No line of this segment takes part (a vocalized search, no marked line).
+    /// No line of this segment takes part (none in the searched doc ranges, or a vocalized search
+    /// and no marked line).
     none: bool,
 }
 
 /// One way of matching: its slots, per segment, as tantivy docsets, kept
-/// from one chunk of a streamed search to the next (the chunks ascend on
-/// the one sorted segment; the docsets only move forward).
+/// from one chunk of a streamed search to the next (the chunks of a group of
+/// books ascend in every segment; the docsets only move forward).
 struct Way {
     shape: Shape,
     segments: Vec<WaySegment>,
@@ -707,7 +725,13 @@ impl Way {
         let segments = pass.searcher.segment_readers();
         let mut opened = Vec::with_capacity(segments.len());
         let mut size = vec![0u64; k];
-        for segment in segments {
+        // (a pair is found from its `L`: a segment with no searched line needs no postings)
+        let searched = |ord: usize| pass.input.docs.is_none_or(|d| d[ord].as_ref().is_none_or(|r| !r.is_empty()));
+        for (ord, segment) in segments.iter().enumerate() {
+            if !searched(ord) {
+                opened.push(None);
+                continue;
+            }
             let inverted = segment.inverted_index(pass.ix.text)?;
             let mut left = Vec::with_capacity(k);
             let mut right = Vec::with_capacity(k);
@@ -717,7 +741,7 @@ impl Way {
                 right.push(if shape.ordered && s == 0 { None } else { open_shared(&inverted, pass.ix.text, t, option)? });
                 size[s] += left[s].as_ref().or(right[s].as_ref()).map_or(0, |u| u64::from(lock(u).docs()));
             }
-            opened.push((left, right));
+            opened.push(Some((left, right)));
         }
         // the driving slots: all of them (an intersection), or the
         // `k - min + 1` rarest (by their terms' summed doc counts)
@@ -725,7 +749,11 @@ impl Way {
         by_size.sort_by_key(|&s| (size[s], s));
         let drivers = shape.drivers();
         let mut out = Vec::with_capacity(segments.len());
-        for ((left, right), segment) in opened.into_iter().zip(segments) {
+        for (sides, segment) in opened.into_iter().zip(segments) {
+            let Some((left, right)) = sides else {
+                out.push(WaySegment { left: Vec::new(), right: Vec::new(), candidates: None, marked: None, none: true });
+                continue;
+            };
             let side = |s: usize| -> Option<Box<dyn tantivy::query::Scorer>> {
                 let l = left[s].clone().map(|u| Box::new(SideSet::new(u, false)) as Box<dyn tantivy::query::Scorer>);
                 let r = right[s].clone().map(|u| Box::new(SideSet::new(u, true)) as Box<dyn tantivy::query::Scorer>);
@@ -785,8 +813,24 @@ impl Way {
             if doc < lo {
                 doc = candidates.seek(lo);
             }
+            // the searched doc ranges, the one at `doc` or after it
+            let ranges = pass.input.docs.and_then(|d| d[ord].as_deref());
+            let mut at = ranges.map_or(0, |r| r.partition_point(|r| r.1 < doc));
             let mut seen = 0u32;
             while doc != TERMINATED {
+                if let Some(ranges) = ranges {
+                    while ranges.get(at).is_some_and(|r| r.1 < doc) {
+                        at += 1;
+                    }
+                    match ranges.get(at) {
+                        None => break,
+                        Some(&(first, _)) if doc < first => {
+                            doc = candidates.seek(first);
+                            continue;
+                        }
+                        Some(_) => {}
+                    }
+                }
                 let position = columns.position.first(doc).unwrap_or(0);
                 if pass.input.range.is_some() && position >= pass.end {
                     break; // the next chunk's (left where it is)
@@ -1060,11 +1104,8 @@ fn boundary_pairs(pass: &Pass<'_, '_>, boundary: &Boundary, terms: &[Vec<String>
 /// The line checks of a candidate pair: `L` not an exact in-line hit,
 /// `L + 1` in the same book, neither line flagged, a content word on each
 /// side of the break, `L`'s book in the filter and its section not dropped.
-fn line_checks(pair: &Pair, columns: &[LineColumns], inline: &HashSet<u64>, input: &CrossInput<'_>) -> bool {
+fn line_checks(pair: &Pair, columns: &[LineColumns], inline: &HashSet<(u64, u64)>, input: &CrossInput<'_>) -> bool {
     let Pair { position, left, right } = *pair;
-    if input.inline_exact && inline.contains(&position) {
-        return false;
-    }
     let (lc, rc) = (&columns[left.0 as usize], &columns[right.0 as usize]);
     let book = lc.book_id.first(left.1).unwrap_or(0);
     if rc.book_id.first(right.1) != Some(book) {
@@ -1088,7 +1129,7 @@ fn line_checks(pair: &Pair, columns: &[LineColumns], inline: &HashSet<u64>, inpu
             return false;
         }
     }
-    true
+    !(input.inline_exact && inline.contains(&(position, lc.line_id.first(left.1).unwrap_or(0))))
 }
 
 /// True when no enumerator sits at the pair's break (`L` ends and `L + 1`

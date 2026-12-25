@@ -2925,6 +2925,185 @@ fn streamed_scan_equals_the_whole_list_at_every_chunk_edge() {
     }
 }
 
+/// The 9,000 lines of the streamed orders' tests: books of 100 lines, then 20 books of 100 whose
+/// lines alternate by tens (their doc ranges overlap).
+fn order_lines() -> Vec<LineDoc> {
+    (0..9_000u64)
+        .map(|i| {
+            let text = match (i * i + i / 7) % 5 {
+                0 => format!("{XA} {XB}"),
+                1 => format!("{XF} {XA}"),
+                2 => format!("{XB} {XF} {XA}"),
+                3 => format!("{XB} {XC}"),
+                _ => XF.to_string(),
+            };
+            let book = if i < 7_000 { i / 100 } else { 100 + (i / 1_000) * 10 + (i / 10) % 10 };
+            xline(i, book, &text, false)
+        })
+        .collect()
+}
+
+/// `lines` as one segment; or as three with updated and deleted lines; or so with every ninth book
+/// in an attached index.
+fn order_layout(dir: &std::path::Path, options: IndexOptions, lines: &[LineDoc], layout: usize) -> LineIndex {
+    if layout == 0 {
+        return build_one_segment(dir, options, lines);
+    }
+    let theirs = |l: &LineDoc| layout == 2 && l.book_id % 9 == 4;
+    let part = |keep: &dyn Fn(u64) -> bool| -> Vec<LineDoc> {
+        lines.iter().filter(|l| !theirs(l) && keep(l.line_id)).cloned().collect()
+    };
+    let index = LineIndex::create_sample(&dir.join("library"), options).unwrap();
+    // every eleventh line first as a text of no search, updated by the second commit
+    let mut first = part(&|i| i % 7 != 3);
+    first.iter_mut().filter(|l| l.line_id % 11 == 5).for_each(|l| l.text = XF.to_string());
+    cross_edit(&index, &[], &first);
+    let updated = part(&|i| i % 7 != 3 && i % 11 == 5);
+    cross_edit(&index, &updated.iter().map(|l| l.line_id).collect::<Vec<_>>(), &updated);
+    cross_edit(&index, &(0..9_000).filter(|i| i % 31 == 9).collect::<Vec<_>>(), &part(&|i| i % 7 == 3 && i % 31 != 9));
+    if layout == 2 {
+        let peer = LineIndex::create_sample(&dir.join("peer"), options).unwrap();
+        cross_edit(&peer, &[], &lines.iter().filter(|l| theirs(l)).cloned().collect::<Vec<_>>());
+        index.attach_peers(vec![std::sync::Arc::new(peer)]).unwrap();
+    }
+    index
+}
+
+/// Catalog and generation order, streamed, equal the one-pass list (hits, their order, their next
+/// lines, the counts) on one segment, on several with deletes and with an attached index; plain,
+/// decided by distance and across lines; whole, within books and resumed; with a few large
+/// generations and with one per book (bands of generations sorted together, the last ones past the
+/// first band). Catches: segments read one after the other instead of merged by position, a
+/// group's scan or cross-line pass starting where the last group's ended, a pair whose line is in
+/// another group's book, a band handed out unsorted, a generation left out between bands.
+#[test]
+fn streamed_orders_equal_one_pass_on_every_layout() {
+    let lines = order_lines();
+    let few: Vec<(u64, u32)> = (0..300u64).filter(|b| b % 10 != 0).map(|b| (b, if b < 45 { 2 } else { (b % 2) as u32 })).collect();
+    let each: Vec<(u64, u32)> = (0..300u64).filter(|b| b % 10 != 0).map(|b| (b, ((b * 77) % 301) as u32)).collect();
+    let orders =
+        [(ResultsOrder::Catalog, Vec::new()), (ResultsOrder::Generation, few), (ResultsOrder::Generation, each)];
+    let base = |q: String| ftslib_query_syntax::opts_plain(&q);
+    let near = || Some(ProximitySpec::Ordered { gaps: vec![0] });
+    for positions in [true, false] {
+        let options = IndexOptions { positions, keep_marks: false };
+        let mut searches = vec![base(XB.to_string()), SearchOptions { proximity: near(), ..base(format!("{XA} {XB}")) }];
+        if positions {
+            searches.push(SearchOptions { proximity: near(), cross_line: true, ..base(format!("{XA} {XB}")) });
+            let any = Some(ProximitySpec::AnyOrder { distance: 1 });
+            searches.push(SearchOptions { proximity: any, cross_line: true, ..base(format!("{XC} {XA}")) });
+        }
+        for layout in 0..3 {
+            let dir = tempfile::tempdir().unwrap();
+            let index = order_layout(dir.path(), options, &lines, layout);
+            for (n, search) in searches.iter().enumerate() {
+                for (k, (order, generations)) in orders.iter().enumerate() {
+                    let books: Vec<u64> = (0..300).filter(|b| b % 3 != 0).collect();
+                    for (books, after_position) in [(None, None), (Some(books), None), (None, Some(4_321))] {
+                        let o = SearchOptions {
+                            order: *order,
+                            book_generations: generations.clone(),
+                            books,
+                            after_position,
+                            ..search.clone()
+                        };
+                        let at = format!("positions {positions}, layout {layout}, search {n}, order {k}, books {}, after {after_position:?}", o.books.is_some());
+                        let request = o.to_request(false).unwrap();
+                        index.set_search_paths(SearchPaths { stream: false, ..Default::default() });
+                        let whole = index.search(&request).unwrap();
+                        index.set_search_paths(SearchPaths::default());
+                        let ids = |r: &SearchResult| r.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect::<Vec<_>>();
+                        assert!(whole.hits.len() > 50, "{at}: {}", whole.hits.len());
+                        assert!(!o.cross_line || whole.hits.iter().any(|h| h.next_line_id.is_some()), "{at}");
+                        let mut s = index.search_streaming(&request, None).unwrap();
+                        while !s.pull(s.hits.len() + 700, None).unwrap() {}
+                        assert_eq!(ids(&s), ids(&whole), "{at}");
+                        assert_eq!(s.counts(), whole.counts(), "{at}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Two books' lines on the same positions in one segment (an update before its repack): each line
+/// comes once, though every chunk of 64, 128, ... hits would end between two lines of one position,
+/// the second an in-line hit that also goes on to its next line. Catches: a chunk cut inside a
+/// position, whose second line goes out as a cross-line pair and again as the next chunk's hit.
+#[test]
+fn streamed_chunks_never_cut_between_lines_of_one_position() {
+    // position 0 has one line, the others two; a position's second line is of the book whose line
+    // is the first of the next position, so the two are neighbours in the segment
+    let full = format!("{XB} {XA} {XB} {XA}");
+    let at = |position: u64, book: u64| LineDoc { position, ..xline(position + (book - 8) * 10_000, book, &full, false) };
+    let mut lines = vec![at(0, 8)];
+    for p in 1..3_000u64 {
+        let first = 8 + p % 2;
+        lines.extend([at(p, first), at(p, 17 - first)]);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let index = build_one_segment(dir.path(), IndexOptions::default(), &lines);
+    for (order, book_generations) in [(ResultsOrder::Catalog, vec![]), (ResultsOrder::Generation, vec![(8, 1), (9, 1)])] {
+        let o = SearchOptions {
+            proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+            cross_line: true,
+            order,
+            book_generations,
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
+        };
+        let request = o.to_request(false).unwrap();
+        index.set_search_paths(SearchPaths { stream: false, ..Default::default() });
+        let whole = index.search(&request).unwrap();
+        index.set_search_paths(SearchPaths::default());
+        let streamed = index.search(&request).unwrap();
+        let ids = |r: &SearchResult| r.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect::<Vec<_>>();
+        assert_eq!(whole.hits.len(), lines.len(), "{order:?}");
+        assert_eq!(ids(&streamed), ids(&whole), "{order:?}");
+    }
+}
+
+/// The first page of a catalog or generation order reads a page's worth of candidates, not the
+/// library: on one segment, on several, with an attached index, across lines, with one generation
+/// per book. Every line matches; the candidates are counted ([`LineIndex::hits_read`]). Catches: an
+/// order or a layout that goes back to collecting every hit before the first.
+#[test]
+fn a_first_page_reads_a_page_not_the_library() {
+    const N: u64 = 40_000;
+    let lines: Vec<LineDoc> = (0..N).map(|i| xline(i, i / 100, &format!("{XB} {XA}"), false)).collect();
+    let part = |rest: u64| lines.iter().filter(|l| l.book_id % 4 == rest).cloned().collect::<Vec<_>>();
+    let dir = tempfile::tempdir().unwrap();
+    let one = build_one_segment(&dir.path().join("one"), IndexOptions::default(), &lines);
+    let several = LineIndex::create_sample(&dir.path().join("several"), IndexOptions::default()).unwrap();
+    (0..3).for_each(|k| cross_edit(&several, &[], &part(k)));
+    let peer = LineIndex::create_sample(&dir.path().join("peer"), IndexOptions::default()).unwrap();
+    cross_edit(&peer, &[], &part(3));
+    several.attach_peers(vec![std::sync::Arc::new(peer)]).unwrap();
+    let base = |q: String| ftslib_query_syntax::opts_plain(&q);
+    let near = Some(ProximitySpec::Ordered { gaps: vec![0] });
+    let searches = [
+        base(XA.to_string()),
+        SearchOptions { max_word_distance: Some(0), require_ordered: true, ..base(format!("{XB} {XA}")) },
+        SearchOptions { proximity: near, cross_line: true, ..base(format!("{XB} {XA}")) },
+    ];
+    let each: Vec<(u64, u32)> = (0..N / 100).map(|b| (b, ((b * 77) % 401) as u32)).collect();
+    let two: Vec<(u64, u32)> = (0..N / 100).map(|b| (b, u32::from(b % 2 == 0))).collect();
+    let orders = [(ResultsOrder::Catalog, Vec::new()), (ResultsOrder::Generation, two), (ResultsOrder::Generation, each)];
+    for (layout, index) in [("one", &one), ("several", &several)] {
+        for (n, search) in searches.iter().enumerate() {
+            for (k, (order, generations)) in orders.iter().enumerate() {
+                let o = SearchOptions { order: *order, book_generations: generations.clone(), ..search.clone() };
+                let before = index.hits_read();
+                let mut s = index.search_streaming(&o.to_request(false).unwrap(), None).unwrap();
+                let (page, read) = (s.hits.len(), index.hits_read() - before);
+                // (one chunk of up to 1,024 candidates per segment, or the first band of 4,096)
+                assert!(page > 0 && read <= 4_096, "{layout}, search {n}, order {k}: {read} candidates for {page} hits");
+                assert!(s.pull(usize::MAX, None).unwrap());
+                assert_eq!(s.hits.len() as u64, N, "{layout}, search {n}, order {k}");
+            }
+        }
+    }
+}
+
 /// A search with no way of two words or more cannot cross a line: cross-line on is cross-line off,
 /// hits, scores, counts, truncation and declines, in every order, on one segment and on two, with
 /// and without positions.

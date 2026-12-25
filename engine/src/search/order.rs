@@ -197,7 +197,7 @@ pub(crate) fn sort_hits<T>(
 }
 
 /// One hit's place in a requested order as plain integers, compared in
-/// tuple order (see [`rank_keys`], [`generation_keys`]); the last is the
+/// tuple order (see [`rank_keys`]); the last is the
 /// hit's index, so no two keys tie (an in-line hit and a cross-line pair
 /// share their line's position) and every way of sorting them agrees.
 pub(crate) type OrderKey = (u64, u64, u64, u32);
@@ -260,34 +260,10 @@ fn parallel_order(n: usize) -> bool {
     n >= PARALLEL_SCORE_MIN && crate::search::searcher::pool::search_pool().current_num_threads() > 1
 }
 
-/// [`sort_hits`]'s generation order as keys, one per hit (aligned with
-/// `hits`): the book's generation (books without one last), then position,
-/// then the hit's index.
-pub(crate) fn generation_keys<T>(hits: &[T], hit: impl Fn(&T) -> &PlacedHit, generations: &[(u64, u32)]) -> Vec<OrderKey> {
-    let rank: HashMap<u64, u32> = generations.iter().copied().collect();
-    // consecutive hits mostly share a book: one map lookup per run of a book
-    let mut last: Option<(u64, u64)> = None;
-    hits.iter()
-        .enumerate()
-        .map(|(i, h)| {
-            let h = hit(h);
-            let g = match last {
-                Some((book, g)) if book == h.book_id => g,
-                _ => {
-                    let g = rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g));
-                    last = Some((h.book_id, g));
-                    g
-                }
-            };
-            (g, h.position, 0, i as u32)
-        })
-        .collect()
-}
-
 /// A requested order kept as a permutation of the hits, sorted only as far
 /// as it is read: the first `first` places at once (a selection, then a sort
 /// of those few), the rest the first time a reader goes past them. The first
-/// page of a relevance or generation order search so waits for no full sort.
+/// page of a relevance order search so waits for no full sort.
 pub(crate) struct LazyOrder {
     /// The first places, sorted; every place once `whole`.
     perm: Vec<u32>,
@@ -1211,7 +1187,8 @@ pub(crate) fn uniform_score(plan: &ScorePlan<'_>) -> Option<Score> {
 }
 
 /// The first `first` places of a relevance order without scoring every
-/// hit. `group(budget)` gives the next group's first hits (at most `budget`),
+/// hit. `group(budget)` gives the next group's first hits (`budget`, or a
+/// few more: lines on one position are not parted),
 /// as docs in catalog order (positions and docs ascending), and whether they
 /// are the whole group: the base books' hits, then the others' (None: no
 /// group left); every score is at most `bound` ([`score_bound`]),
@@ -1243,7 +1220,7 @@ pub(crate) fn bounded_first_places(
     while let Some((scan, whole)) = group(budget)? {
         let need = first - places.len();
         let got = score_range(searcher, plan, Some(main), &[], &scan, cancel, Some((bound, need)))?;
-        budget -= got.len();
+        budget = budget.saturating_sub(got.len());
         debug_assert!(got.iter().all(|s| s.tier < bound.tier || (s.tier == bound.tier && s.rest <= bound.rest)));
         let at_bound = got.iter().filter(|s| **s == bound).count();
         if at_bound >= need {

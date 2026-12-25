@@ -1075,8 +1075,8 @@ way: every query, collector and statistic sees one index with more segments.
     `line_regex_candidates_hold_every_match`) checks the candidates hold every match a brute
     force run finds.
     No selective clause: every line is a candidate (Otzaria's full scan). The candidates
-    stream in catalog order (resume, book filter and scope as any search; generation order
-    sorts them; relevance order is not defined for a regex: catalog order with notice
+    stream in catalog or generation order (resume, book filter and scope as any search;
+    relevance order is not defined for a regex: catalog order with notice
     `line_regex_catalog_order`). The hits are CANDIDATES: `count_needs_text` is true and the
     host's texts decide them, the same feed as distance / order (`se_search_locate_batch`:
     null = not a match; `se_search_count_batch` for the exact counts). The snippet is the whole
@@ -1089,10 +1089,9 @@ way: every query, collector and statistic sees one index with more segments.
     Dart `SearchSession.info().truncated`, the Library's last `ResultPage.truncated`).
     Unverified candidates are never counted (the ABI 45 reason the line kind was rejected).
     Memory: the candidates stream with back pressure (the producer is at most one batch ahead
-    of the hits the host took in), each segment's scorer read in catalog order and several
-    segments (or attached indexes) merged by position, so a pattern with no selective word
-    never holds every line; generation order (and an older index with no sort setting)
-    collects and sorts first, as every search in that order. Otzaria's 5,000-candidate fetch (`CANDIDATE_FETCH_LIMIT`) has no counterpart:
+    of the hits the host took in), read by the same scan as a word search ("Streamed orders"
+    under "Cancellation and streaming"), so a pattern with no selective word never holds
+    every line. Otzaria's 5,000-candidate fetch (`CANDIDATE_FETCH_LIMIT`) has no counterpart:
     the stream is windowed.
     - Plan: the regex with a word boundary implied on each edge that can
       be a word char, plus a prefilter without word-boundary assertions;
@@ -1467,7 +1466,8 @@ way: every query, collector and statistic sees one index with more segments.
     (p(b) - p(a) = b - a): live lines of two books may share a position
     until a per-book update's repack, which can hide a gap. Every line index
     is sorted by position (the sort role is required), so no lookup table
-    is needed. A streamed search keeps the docsets from chunk to chunk.
+    is needed. A streamed search keeps the docsets from chunk to chunk, and
+    jumps over the lines outside the books it reads (their doc ranges).
     The pairs' positions are then read again. A test checks the pass
     against a brute-force text reference
     (`cross_line_pass_equals_text_reference`: every line located alone, else
@@ -1710,9 +1710,9 @@ way: every query, collector and statistic sees one index with more segments.
     decision per chunk (and, cross-line, at most 64 matched terms and no negative query) reads
     those first 1024 in parts, 64, 128, 256 and the rest, so a rare result's first page does not
     wait for a thousand of them;
-    a catalog-order search of the position-sorted index reads them straight
-    from the query's scorer, any other order collects and sorts first, then
-    streams the decision. Rust `LineIndex::search_streaming` /
+    a catalog or generation order reads them straight from the query's scorers
+    ("Streamed orders" below); a relevance order that must score every hit, and
+    a search with scores, collect first, then stream the decision. Rust `LineIndex::search_streaming` /
     `search_options_streaming` return after the first batch,
     `SearchResult::pull(min_hits, timeout)` takes more in,
     `is_complete()`; C ABI `se_search_stream` / `se_search_stream_pull`
@@ -1737,11 +1737,30 @@ way: every query, collector and statistic sees one index with more segments.
     each chunk's cross-line pairs (lines `L` from the previous chunk's end to
     the chunk's last in-line hit; `L + 1` may be the next chunk's line, read
     from the index) are decided with the chunk and merged into it in catalog
-    order. An index without positions streams a catalog-order search too: the
+    order. An index without positions streams these two orders too: the
     scan hands out its candidates as it reads them, undecided (the host checks
     each fetched line's text, as FtsLib's FTS5 stream), so the first page does
-    not wait for the last candidate; cross-line pairs without positions,
-    relevance and generation order are complete at once.
+    not wait for the last candidate; cross-line pairs without positions and
+    relevance order are complete at once.
+  - Streamed orders (`LineIndex::order_scan`, `Source::Groups`; issue #55 items 44,
+    45, 61): one scan for words, cross-line and the line regex, on one segment or
+    several, with attached indexes and scopes. The order is a list of groups of books,
+    one after the other: a catalog order is one group (the request's scope), a
+    generation order one per generation. A group is read by one scorer per segment
+    over the group's doc ranges only; every segment sorts its docs by position, so
+    the segments are merged by position a chunk at a time. Nothing is collected
+    ahead: a first page reads what it shows and up to one part (64 candidates; 1,024
+    when each chunk is decided on its positions) more per segment. Cross-line pairs
+    are decided per chunk within the group's books and doc ranges. Consecutive
+    generations with few docs share a band, read whole and sorted: the first of at
+    most 4,096 docs, each next one 4 times larger, at most 1,048,576. So an order of
+    one book per generation opens the query's postings a few times, not once per
+    book, and its first page reads the first band, not the library. The collected
+    path is kept for relevance order, scores and cross-line pairs without positions,
+    and as the tests' reference (`SearchPaths::stream` off). Tests:
+    `streamed_orders_equal_one_pass_on_every_layout`,
+    `a_first_page_reads_a_page_not_the_library`,
+    `line_regex_orders_stream_on_every_layout`.
 - **Search:** every matching line in catalog order (or by relevance /
   generation, see the result order item), plus a snippet session.
   - The session locates snippets for a whole batch across all cores.
@@ -3476,8 +3495,8 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    `has_more` go past it; `has_more` exact), `total` / `fulltext_total` the lines read until the list is
    complete (`fulltext_total_exact`), hits with `score` 0 and no `lexical_score`, no texts asked for, votes
    ignored. When that order is the catalog order (one index, one segment sorted by position, each book's
-   lines after the previous book's) the search streams in catalog order; otherwise it runs as a generation
-   order of one book per generation (the whole list read and sorted before the first page). Lines out of the
+   lines after the previous book's) the search runs in catalog order; otherwise it runs as a generation
+   order of one book per generation. Both stream. Lines out of the
    semantic key are left out as in a fused list.
 6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
    semantic line's position = its book's first position in the library index + its line index), grouped lines
@@ -3678,11 +3697,9 @@ every differing query.
   created sorted by the `position` fast field (tantivy's `sort_by_field`,
   recorded in `meta.json`), so every segment is written in position order
   and the merge keeps it; the merged single segment's doc ids ARE the
-  catalog order. `LineIndex::catalog_ordered` is true for such an index with
-  one segment, and the search then skips its sort of all hits (catalog
-  order, no cross-line hits). An update (delete + add) adds a segment: the
-  flag is off and the sort runs until the next `merge_all`; deletes alone
-  keep it. Older indexes (no sort setting) always sort. Build cost on a
+  catalog order. An update (delete + add) adds a segment, sorted too: the
+  search merges the segments by position as it reads them (no sort of all
+  hits). `LineIndex::catalog_ordered` is true with one segment. Build cost on a
   300k-line fixture (4 threads): indexing +50-60 %, merge +40-55 %; the
   search over 300k hits 53 ms -> 23-31 ms.
 - **Hosts keep seforim.db open:** the C# demo rents corpora from a

@@ -1549,7 +1549,7 @@ impl LineIndex {
     /// index set, the ones `book_order` lists in its order (a book listed twice takes its last
     /// place, as the fused list does), then the rest by book id. When that is the catalog order
     /// (one index, one segment sorted by position, each book's lines after the previous book's)
-    /// the catalog order, which streams; otherwise a generation order of one book per generation.
+    /// the catalog order; otherwise a generation order of one book per generation. Both stream.
     fn books_order_request(
         &self,
         book_order: &[u64],

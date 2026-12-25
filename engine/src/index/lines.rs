@@ -397,6 +397,8 @@ pub struct LineIndex {
     pub(crate) boundary_docs: std::sync::Arc<crate::search::_cross_line::BoundaryDocs>,
     /// Docs the same-section searches read so far (for the tests).
     pub(crate) section_docs_read: std::sync::atomic::AtomicU64,
+    /// Hits this index's searches took from their scans (for the tests).
+    pub(crate) hits_read: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
@@ -622,6 +624,7 @@ impl LineIndex {
             long_word_docs: Default::default(),
             boundary_docs: Default::default(),
             section_docs_read: Default::default(),
+            hits_read: Default::default(),
             _page_warmer: page_warmer,
             read_only,
             no_merge: false,
@@ -1135,6 +1138,13 @@ impl LineIndex {
     #[doc(hidden)]
     pub fn same_section_docs_read(&self) -> u64 {
         self.section_docs_read.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Tests only: hits this index's searches took from their scans so far,
+    /// before any decision on the positions (a cross-line pair not counted).
+    #[doc(hidden)]
+    pub fn hits_read(&self) -> u64 {
+        self.hits_read.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The text field.

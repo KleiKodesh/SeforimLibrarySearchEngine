@@ -30,6 +30,7 @@ on:
 env:
   OUT: C:/bench
   PYTHONUTF8: "1"
+  GH_TOKEN: ${{ github.token }} # find_or_download_seforim_db.py
 
 jobs:
   db:

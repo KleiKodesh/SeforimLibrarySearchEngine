@@ -36,7 +36,11 @@ def candidates():
 
 
 def get_json(url):
-    r = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "seforim-bench"})
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "seforim-bench"}
+    # Without a token GitHub counts requests per IP address, which CI machines share.
+    if os.environ.get("GH_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    r = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(r, timeout=60) as f:
         return json.load(f)
 
